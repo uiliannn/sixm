@@ -153,7 +153,7 @@ extern "system" {
     fn BeginPaint(hwnd: HWND, lpPaint: *mut PAINTSTRUCT) -> HDC;
     fn EndPaint(hwnd: HWND, lpPaint: *const PAINTSTRUCT) -> BOOL;
     fn FillRect(hdc: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
-    fn DrawTextA(hdc: HDC, lpchText: *const u8, cchText: i32, lprc: *mut RECT, format: u32) -> i32;
+    fn DrawTextW(hdc: HDC, lpchText: *const u16, cchText: i32, lprc: *mut RECT, format: u32) -> i32;
     fn GetAsyncKeyState(vKey: i32) -> i16;
     fn SetTimer(hwnd: HWND, nIDEvent: usize, uElapse: u32, lpTimerFunc: *const c_void) -> usize;
     fn DestroyWindow(hwnd: HWND) -> BOOL;
@@ -318,8 +318,8 @@ unsafe fn draw_panel(hdc: HDC, l: i32, t: i32, r: i32, b: i32, bg: u32, border: 
 unsafe fn draw_text_line(hdc: HDC, text: &str, l: i32, t: i32, r: i32, b: i32, color: u32) {
     SetTextColor(hdc, color);
     let mut rc = RECT { left: l, top: t, right: r, bottom: b };
-    let bytes = text.as_bytes();
-    DrawTextA(hdc, bytes.as_ptr(), bytes.len() as i32, &mut rc, 0x0000_0020 | 0x0000_0004); // DT_SINGLELINE | DT_VCENTER
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    DrawTextW(hdc, wide.as_ptr(), wide.len() as i32, &mut rc, 0x0000_0020 | 0x0000_0004); // DT_SINGLELINE | DT_VCENTER
 }
 
 unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
@@ -438,11 +438,11 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             let tbl_h = 44 + ((count + 1) as i32) * row_h + 12;
 
             draw_panel(mem_dc, tbl_x, tbl_y, tbl_x + tbl_w, tbl_y + tbl_h, rgb(14, 16, 28), rgb(255, 64, 160));
-            let title = format!("SixM Jogadores Online ({})  •  Relogio {:02}:{:02}", count + 1, wh, wm);
+            let title = format!("SixM Jogadores Online ({})  •  Relógio {:02}:{:02}", count + 1, wh, wm);
             draw_text_line(mem_dc, &title, tbl_x + 14, tbl_y + 8, tbl_x + tbl_w - 14, tbl_y + 32, rgb(0, 225, 255));
 
             let mut ry = tbl_y + 38;
-            let me_row = format!("#{}  Voce (Local)                 Ping: {} ms   AC: OK", pid, rtt);
+            let me_row = format!("#{}  Você (Local)                 Ping: {} ms   AC: OK", pid, rtt);
             draw_text_line(mem_dc, &me_row, tbl_x + 16, ry, tbl_x + tbl_w - 16, ry + row_h, rgb(140, 255, 190));
             ry += row_h;
 

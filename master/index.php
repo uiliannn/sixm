@@ -271,7 +271,7 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     </div>
                     <p>Inclui <code>SixM.exe</code>, proxy limpo <code>runtime\dxgi.dll</code> com swap/restore automático (<code>.sp-bak</code>) e template <code>sixm-rvas.example.json</code>.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        SHA-256: 171b044200b82ac19ccab481ff33cabbb259968dc99d8141b81e670cdd4708a9
+                        SHA-256: 336369d8d6632743a5a0a2db274d75b1f944a2420ea2601e17f6865eeceb6953
                     </div>
                     <div style="margin-top:8px;">
                         <a href="downloads/SixM-Client-v0.1.0.zip" class="btn-neon" style="padding:10px 20px;font-size:1rem;">⬇ Baixar SixM-Client-v0.1.0.zip</a>
@@ -284,7 +284,7 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     </div>
                     <p>Servidor dedicado em Rust (<code>sixm-server.exe</code>) com <code>server.cfg</code> pré-configurado com Anti-Cheat v1 e whitelist oficial do <code>dxgi.dll</code>.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        SHA-256: f86facc8e970a89b002f453d7b9fa467d43e629edf97fde646cf3cb80207f1cc
+                        SHA-256: 583a809b846fd9ab0a498ae68bdab748a40e78b29e8f52569890090bda766383
                     </div>
                     <div style="margin-top:8px;">
                         <a href="downloads/SixM-Server-v0.1.0.zip" class="btn-cyan" style="padding:9px 18px;font-size:1rem;">⬇ Baixar SixM-Server-v0.1.0.zip</a>
@@ -297,7 +297,7 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     </div>
                     <p>Verificação criptográfica de <code>dxgi.dll</code> no handshake, detecção de módulos suspeitos, anti-teleporte/speedhack, anti-godmode e rate-limit UDP.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        dxgi.dll: 441930253ab38e8df86eb571175b37b047b2b7c2e55338c92885b9ff6aa526dc
+                        dxgi.dll: 28335b6037d74784ade12568948c55a31ee034bac2bd0f7c29635af1e755350b
                     </div>
                 </div>
             </div>
