@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::memory::CameraFrame;
+
 type HWND = *mut c_void;
 type HDC = *mut c_void;
 type HBITMAP = *mut c_void;
@@ -200,6 +202,9 @@ pub struct OverlayShared {
     pub chat_lines: VecDeque<ChatLine>,
     pub kick_banner: Option<String>,
     pub rva_active: bool,
+    pub camera: Option<CameraFrame>,
+    pub local_pos: [f32; 3],
+    pub synced_avatars: usize,
     pub game_hwnd: usize,
     pub overlay_hwnd: usize,
 }
@@ -214,6 +219,9 @@ impl Default for OverlayShared {
             chat_lines: VecDeque::new(),
             kick_banner: None,
             rva_active: false,
+            camera: None,
+            local_pos: [0.0; 3],
+            synced_avatars: 0,
             game_hwnd: 0,
             overlay_hwnd: 0,
         }
@@ -353,11 +361,77 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
         let mut ww = 0u8;
         sixm_client::sixm_get_world_state(&mut wh, &mut wm, &mut ww);
 
-        // 1. Top-left Status & Anti-Cheat Pill
+        // 0. M4: 3D Nametags flutuantes sobre cada jogador remoto (projetados pela camera 3D)
+        let mut remotes = [sixm_client::SixMRemotePlayer {
+            player_id: 0,
+            x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
+            vx: 0.0, vy: 0.0, vz: 0.0,
+            health: 100, flags: 0,
+            name: [0; 32],
+        }; 32];
+        let remote_count = if connected {
+            sixm_client::sixm_get_remote_players(remotes.as_mut_ptr(), 32) as usize
+        } else {
+            0
+        };
+
+        if connected && remote_count > 0 {
+            if let Some(cam) = shared.camera {
+                for rp in remotes.iter().take(remote_count) {
+                    if rp.x == 0.0 && rp.y == 0.0 && rp.z == 0.0 {
+                        continue;
+                    }
+                    if let Some((sx, sy, dist)) =
+                        cam.project_world_to_screen([rp.x, rp.y, rp.z + 1.15], w as f32, h as f32)
+                    {
+                        if dist > 250.0 {
+                            continue;
+                        }
+                        let name = CStr::from_bytes_until_nul(&rp.name)
+                            .ok()
+                            .and_then(|c| c.to_str().ok())
+                            .unwrap_or("Jogador");
+                        let tag = format!("{} #{}  •  {:.0}m", name, rp.player_id, dist);
+                        let tag_w = ((tag.chars().count() as i32) * 8 + 26).clamp(110, 260);
+                        let tag_h = 30;
+                        let tx = (sx as i32) - tag_w / 2;
+                        let ty = (sy as i32) - tag_h - 6;
+
+                        draw_panel(mem_dc, tx, ty, tx + tag_w, ty + tag_h, rgb(14, 16, 28), rgb(0, 225, 255));
+                        draw_text_line(mem_dc, &tag, tx + 8, ty + 2, tx + tag_w - 8, ty + 20, rgb(245, 248, 255));
+
+                        // Mini barra de HP
+                        let hp_pct = (rp.health.min(100) as f32) / 100.0;
+                        let bar_w = tag_w - 16;
+                        let fill_w = ((bar_w as f32) * hp_pct) as i32;
+                        let bar_bg = CreateSolidBrush(rgb(40, 44, 62));
+                        let bg_rc = RECT { left: tx + 8, top: ty + 22, right: tx + 8 + bar_w, bottom: ty + 26 };
+                        FillRect(mem_dc, &bg_rc, bar_bg);
+                        DeleteObject(bar_bg);
+
+                        let hp_col = if rp.health > 50 { rgb(43, 230, 122) } else { rgb(255, 70, 90) };
+                        let bar_fg = CreateSolidBrush(hp_col);
+                        let fg_rc = RECT { left: tx + 8, top: ty + 22, right: tx + 8 + fill_w.max(0), bottom: ty + 26 };
+                        FillRect(mem_dc, &fg_rc, bar_fg);
+                        DeleteObject(bar_fg);
+                    }
+                }
+            }
+        }
+
+        // 1. Top-center Status & Anti-Cheat Pill (nao sobrepoe o monitor de FPS no canto superior esquerdo)
         let (pill_text, pill_border, pill_color) = if let Some(ref kick) = shared.kick_banner {
             (format!("SixM-AC KICK: {}", kick), rgb(255, 70, 90), rgb(255, 130, 140))
         } else if connected {
-            let sync_tag = if shared.rva_active { "Sync ON" } else { "Passivo" };
+            let sync_tag = if shared.rva_active {
+                if shared.synced_avatars > 0 {
+                    format!("Sync ON ({} 3D)", shared.synced_avatars)
+                } else {
+                    "Sync ON".into()
+                }
+            } else {
+                "Passivo".into()
+            };
             (
                 format!(
                     "SixM  |  ID #{}  |  {} ms  |  {:02}:{:02}  |  AC OK  |  {}   [T Chat | Tab Players | F9 HUD]",
@@ -374,8 +448,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             )
         };
 
-        // 1. Top-center Status & Anti-Cheat Pill (nao sobrepoe o monitor de FPS no canto superior esquerdo)
-        let pill_w = 640.min(w - 32);
+        let pill_w = 660.min(w - 32);
         let pill_x = ((w - pill_w) / 2).max(16);
         draw_panel(mem_dc, pill_x, 12, pill_x + pill_w, 42, rgb(14, 16, 26), pill_border);
         draw_text_line(mem_dc, &pill_text, pill_x + 14, 14, pill_x + pill_w - 10, 40, pill_color);
@@ -422,16 +495,8 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
 
         // 3. Center-top Player List (`Tab`)
         if shared.tab_held && connected {
-            let mut remotes = [sixm_client::SixMRemotePlayer {
-                player_id: 0,
-                x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
-                vx: 0.0, vy: 0.0, vz: 0.0,
-                health: 100, flags: 0,
-                name: [0; 32],
-            }; 32];
-            let count = sixm_client::sixm_get_remote_players(remotes.as_mut_ptr(), 32) as usize;
-
-            let tbl_w = 500.min(w - 40);
+            let count = remote_count;
+            let tbl_w = 540.min(w - 40);
             let tbl_x = (w - tbl_w) / 2;
             let tbl_y = 70;
             let row_h = 24;
@@ -451,9 +516,13 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
                     .ok()
                     .and_then(|c| c.to_str().ok())
                     .unwrap_or("Jogador");
+                let dx = rp.x - shared.local_pos[0];
+                let dy = rp.y - shared.local_pos[1];
+                let dz = rp.z - shared.local_pos[2];
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
                 let row = format!(
-                    "#{}  {:<18}  ({:.0}, {:.0}, {:.0})   HP: {}",
-                    rp.player_id, name, rp.x, rp.y, rp.z, rp.health
+                    "#{}  {:<16}  {:.0}m  ({:.0}, {:.0}, {:.0})   HP: {}",
+                    rp.player_id, name, dist, rp.x, rp.y, rp.z, rp.health
                 );
                 draw_text_line(mem_dc, &row, tbl_x + 16, ry, tbl_x + tbl_w - 16, ry + row_h, rgb(235, 240, 255));
                 ry += row_h;

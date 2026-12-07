@@ -330,7 +330,9 @@ fn bootstrap_sixm() {
             }
 
             // Sincroniza posicao/vida local -> servidor e aplica relogio autoritativo do servidor
+            let mut cur_pos = [0.0f32; 3];
             if let Some(motion) = bridge.read_local_motion() {
+                cur_pos = [motion.x, motion.y, motion.z];
                 sixm_client::sixm_set_local_state(
                     motion.x,
                     motion.y,
@@ -344,6 +346,26 @@ fn bootstrap_sixm() {
                 );
             }
             bridge.apply_world_clock(h, m);
+
+            // M4: Atualiza camera 3D (para nametags) e movimenta avatares remotos no pool de peds
+            let cam = bridge.read_camera();
+            let mut remotes = [sixm_client::SixMRemotePlayer {
+                player_id: 0,
+                x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
+                vx: 0.0, vy: 0.0, vz: 0.0,
+                health: 100, flags: 0,
+                name: [0; 32],
+            }; 32];
+            let rcount = unsafe { sixm_client::sixm_get_remote_players(remotes.as_mut_ptr(), 32) } as usize;
+            let synced_avatars = bridge.sync_remote_avatars(&remotes[..rcount]);
+
+            if let Ok(mut st) = overlay_state.lock() {
+                st.camera = cam;
+                if cur_pos != [0.0, 0.0, 0.0] {
+                    st.local_pos = cur_pos;
+                }
+                st.synced_avatars = synced_avatars;
+            }
         }
 
         // Poll chat incoming -> log + overlay HUD
