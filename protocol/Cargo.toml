@@ -1,0 +1,7 @@
+[package]
+name = "sixm-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "Binary UDP wire protocol for SixM multiplayer"
+
+[dependencies]

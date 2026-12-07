@@ -1,0 +1,8 @@
+[package]
+name = "sixm-server"
+version = "0.1.0"
+edition = "2021"
+description = "SixM Dedicated Multiplayer Server (UDP 20Hz + Master Heartbeat)"
+
+[dependencies]
+sixm-protocol = { path = "../protocol" }

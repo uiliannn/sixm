@@ -1,0 +1,15 @@
+[package]
+name = "sixm-client"
+version = "0.1.0"
+edition = "2021"
+description = "SixM Client Runtime DLL (C-ABI + UDP 20Hz + Interpolation)"
+
+[lib]
+name = "sixm_client"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sixm-protocol = { path = "../protocol" }
+
+[dev-dependencies]
+sixm-server = { path = "../server" }
