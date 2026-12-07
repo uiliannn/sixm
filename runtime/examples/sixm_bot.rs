@@ -50,6 +50,7 @@ fn main() {
     let mut cur_y = 0.0f32;
     let mut cur_z = 0.0f32;
     let mut initialized = false;
+    let mut last_target_at = Instant::now();
 
     loop {
         if let Some((code, reason)) = client.kick_info() {
@@ -60,6 +61,7 @@ fn main() {
         let t = start.elapsed().as_secs_f32();
         let remotes = client.remote_players();
         if let Some(target) = remotes.iter().find(|r| r.x != 0.0 || r.y != 0.0) {
+            last_target_at = Instant::now();
             let angle = t * 0.6;
             let goal_x = target.x + angle.cos() * 3.5;
             let goal_y = target.y + angle.sin() * 3.5;
@@ -101,6 +103,14 @@ fn main() {
                 model_hash: 0x9546_0bfd_b390_7738, // cs_mandy
                 veh_model_hash: 0,
             });
+        } else if initialized && last_target_at.elapsed() >= Duration::from_secs(2) {
+            // Jogador saiu do raio AOI (ex: saiu do menu p/ mapa) -> volta para origem (0,0,0) p/ readquirir alvo
+            initialized = false;
+            cur_x = 0.0;
+            cur_y = 0.0;
+            cur_z = 0.0;
+            client.set_local_motion(PlayerMotion::default());
+            println!("[{}] Alvo saiu do AOI; aguardando nova posicao do jogador...", bot_name);
         }
 
         while let Some((_, sender, txt)) = client.poll_chat() {

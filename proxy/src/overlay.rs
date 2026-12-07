@@ -661,6 +661,21 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
         };
         RegisterClassExA(&wc);
 
+        let mut game_seen_at: Option<Instant> = None;
+        while !stop.load(Ordering::Relaxed) {
+            let g = find_game_window([std::ptr::null_mut(); 3]);
+            if !g.is_null() {
+                let t0 = *game_seen_at.get_or_insert_with(Instant::now);
+                if t0.elapsed() >= Duration::from_secs(6) {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+
         let pill_hwnd = create_hud_window(hinst, cls, b"SixM Pill\0", 680, 32);
         let chat_hwnd = create_hud_window(hinst, cls, b"SixM Chat\0", 540, 220);
         let players_hwnd = create_hud_window(hinst, cls, b"SixM Players\0", 560, 220);
