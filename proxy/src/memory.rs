@@ -44,6 +44,28 @@ extern "system" {
     ) -> usize;
 }
 
+pub fn unpack_sector_pos(raw: [u32; 4]) -> [f32; 3] {
+    let lx = f32::from_bits(raw[0]);
+    let ly = f32::from_bits(raw[1]);
+    let z = f32::from_bits(raw[2]);
+    let sec_x = (raw[3] & 0xFFFF) as u16 as i16;
+    let sec_y = ((raw[3] >> 16) & 0xFFFF) as u16 as i16;
+    [
+        f32::from(sec_x) * 32.0 + lx,
+        f32::from(sec_y) * 32.0 + ly,
+        z,
+    ]
+}
+
+pub fn pack_sector_pos(world: [f32; 3]) -> [u32; 4] {
+    let sec_x = (world[0] / 32.0).floor().clamp(-32000.0, 32000.0) as i16;
+    let sec_y = (world[1] / 32.0).floor().clamp(-32000.0, 32000.0) as i16;
+    let lx = world[0] - f32::from(sec_x) * 32.0;
+    let ly = world[1] - f32::from(sec_y) * 32.0;
+    let packed_sec = u32::from(sec_x as u16) | (u32::from(sec_y as u16) << 16);
+    [lx.to_bits(), ly.to_bits(), world[2].to_bits(), packed_sec]
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CameraFrame {
     pub right: [f32; 3],
@@ -363,8 +385,11 @@ impl GameBridge {
             self.last_local_ped = ped_ptr;
 
             let pos_addr = ped_ptr.checked_add(self.profile.ped_pos_packed)?;
-            let pos = read_val::<[f32; 3]>(pos_addr)?;
-            if !(pos[0].is_finite() && pos[1].is_finite() && pos[2].is_finite()) {
+            let raw_pos = read_val::<[u32; 4]>(pos_addr)?;
+            let pos = unpack_sector_pos(raw_pos);
+            if !(pos[0].is_finite() && pos[1].is_finite() && pos[2].is_finite()
+                && pos[0].abs() < 100_000.0 && pos[1].abs() < 100_000.0)
+            {
                 return None;
             }
 
@@ -522,9 +547,10 @@ impl GameBridge {
                 let forward = [-s, c, 0.0f32];
                 let up = [0.0f32, 0.0, 1.0];
 
+                let packed = pack_sector_pos([rp.x, rp.y, rp.z]);
                 let ok_pos = ped_ptr
                     .checked_add(self.profile.ped_pos_packed)
-                    .map(|a| write_val(a, [rp.x, rp.y, rp.z]))
+                    .map(|a| write_val(a, packed))
                     .unwrap_or(false);
 
                 if ok_pos {
@@ -566,17 +592,30 @@ impl GameBridge {
                 return None;
             }
             let cap = max_count.min(256);
-            let mut out = Vec::with_capacity(32);
+            let mut candidates: Vec<(f32, usize)> = Vec::with_capacity(32);
+            let ref_pos = self.last_pos.unwrap_or([0.0; 3]);
             for i in 0..cap {
                 let Some(flag) = read_val::<u8>(flags_ptr.checked_add(i)?) else { break; };
                 if (flag & 0x80) == 0 {
                     let ped = storage.checked_add(i.checked_mul(elem_size)?)?;
-                    if ped != self.last_local_ped && is_writable(ped + self.profile.ped_pos_packed, 12) {
-                        out.push(ped);
+                    if ped != self.last_local_ped && is_writable(ped + self.profile.ped_pos_packed, 16) {
+                        let d2 = read_val::<[u32; 4]>(ped + self.profile.ped_pos_packed)
+                            .map(unpack_sector_pos)
+                            .filter(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
+                            .map(|p| {
+                                let dx = p[0] - ref_pos[0];
+                                let dy = p[1] - ref_pos[1];
+                                let dz = p[2] - ref_pos[2];
+                                dx * dx + dy * dy + dz * dz
+                            })
+                            .unwrap_or(1e12);
+                        candidates.push((d2, ped));
                     }
                 }
             }
-            Some(out)
+            // Prioriza peds ja renderizados/proximos do jogador local
+            candidates.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            Some(candidates.into_iter().map(|(_, ped)| ped).collect())
         }
     }
 }
@@ -642,5 +681,20 @@ mod tests {
 
         // Ponto atras da camera deve retornar None
         assert!(cam.project_world_to_screen([0.0, -5.0, 10.0], 1920.0, 1080.0).is_none());
+    }
+
+    #[test]
+    fn sector_pos_roundtrip() {
+        for sample in [
+            [0.0, 0.0, 0.0],
+            [1542.75, -2310.25, 18.5],
+            [-64.0, 31.99, -5.0],
+        ] {
+            let packed = pack_sector_pos(sample);
+            let unpacked = unpack_sector_pos(packed);
+            assert!((unpacked[0] - sample[0]).abs() < 0.001);
+            assert!((unpacked[1] - sample[1]).abs() < 0.001);
+            assert!((unpacked[2] - sample[2]).abs() < 0.001);
+        }
     }
 }
