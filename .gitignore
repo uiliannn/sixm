@@ -4,6 +4,8 @@ obj/
 dist/
 preview/
 target/
+releases/
+*.zip
 *.exe
 *.dll
 *.pdb

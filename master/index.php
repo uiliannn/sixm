@@ -203,11 +203,12 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                 <span class="brand__tag">Universal MP</span>
             </a>
             <nav class="nav__links">
+                <a href="#downloads">Download</a>
                 <a href="#recursos">Recursos</a>
                 <a href="#servidores">Servidores</a>
                 <a href="#hospedar">Hospedar</a>
                 <a href="api.php?action=servers" target="_blank">API JSON</a>
-                <a href="#servidores" class="nav__cta">Conectar</a>
+                <a href="#downloads" class="nav__cta">Baixar SixM</a>
             </nav>
         </div>
     </header>
@@ -225,8 +226,8 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     fork derivado da mesma base — sem bagunçar seu single-player.
                 </p>
                 <div class="hero__actions">
-                    <a href="#servidores" class="btn-neon">▶ EXPLORAR SERVIDORES</a>
-                    <a href="#hospedar" class="btn-cyan">⚙ HOSPEDAR SERVIDOR</a>
+                    <a href="downloads/SixM-Client-v0.1.0.zip" class="btn-neon">⬇ BAIXAR SIXM CLIENT v0.1.0</a>
+                    <a href="downloads/SixM-Server-v0.1.0.zip" class="btn-cyan">⚙ BAIXAR SERVIDOR DEDICADO</a>
                 </div>
             </div>
 
@@ -248,11 +249,56 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                 </div>
                 <div style="font-size:.88rem;color:var(--dim);">Detecção automática via <strong style="color:#fff;">HostAdapter</strong>:</div>
                 <div class="fork-chips">
-                    <span class="chip ok">✔ VTBR</span>
-                    <span class="chip ok">✔ Qualquer Fork da Base</span>
+                    <span class="chip ok">✔ VTBR / CNF / larp</span>
+                    <span class="chip ok">✔ Anti-Cheat v1</span>
+                    <span class="chip">dxgi.dll Limpo (Zero Cheats)</span>
+                    <span class="chip">HUD Chat (T) + Tab</span>
                     <span class="chip">SHA-256 Obrigatório</span>
-                    <span class="chip">TLS Estrito</span>
-                    <span class="chip">Cache Isolado</span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="section" id="downloads">
+        <div class="container">
+            <h2 class="sec-title">Downloads Oficiais — v0.1.0</h2>
+            <p class="sec-sub">Binários leves em Rust + WPF, com proxy <code>dxgi.dll</code> limpo (zero cheats), Anti-Cheat v1 autoritativo e HUD in-game (<code>T</code> Chat / <code>Tab</code> Jogadores / <code>F9</code> HUD).</p>
+            <div class="grid-3">
+                <div class="card pink">
+                    <div class="srv-top">
+                        <h3>SixM Client v0.1.0</h3>
+                        <span class="badge on">266 KB · Windows x64</span>
+                    </div>
+                    <p>Inclui <code>SixM.exe</code>, proxy limpo <code>runtime\dxgi.dll</code> com swap/restore automático (<code>.sp-bak</code>) e template <code>sixm-rvas.example.json</code>.</p>
+                    <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
+                        SHA-256: 171b044200b82ac19ccab481ff33cabbb259968dc99d8141b81e670cdd4708a9
+                    </div>
+                    <div style="margin-top:8px;">
+                        <a href="downloads/SixM-Client-v0.1.0.zip" class="btn-neon" style="padding:10px 20px;font-size:1rem;">⬇ Baixar SixM-Client-v0.1.0.zip</a>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="srv-top">
+                        <h3>SixM Server v0.1.0</h3>
+                        <span class="badge on">200 KB · UDP 20 Hz</span>
+                    </div>
+                    <p>Servidor dedicado em Rust (<code>sixm-server.exe</code>) com <code>server.cfg</code> pré-configurado com Anti-Cheat v1 e whitelist oficial do <code>dxgi.dll</code>.</p>
+                    <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
+                        SHA-256: f86facc8e970a89b002f453d7b9fa467d43e629edf97fde646cf3cb80207f1cc
+                    </div>
+                    <div style="margin-top:8px;">
+                        <a href="downloads/SixM-Server-v0.1.0.zip" class="btn-cyan" style="padding:9px 18px;font-size:1rem;">⬇ Baixar SixM-Server-v0.1.0.zip</a>
+                    </div>
+                </div>
+                <div class="card orange">
+                    <div class="srv-top">
+                        <h3>Anti-Cheat v1 Oficial</h3>
+                        <span class="badge on">Challenge SHA-256</span>
+                    </div>
+                    <p>Verificação criptográfica de <code>dxgi.dll</code> no handshake, detecção de módulos suspeitos, anti-teleporte/speedhack, anti-godmode e rate-limit UDP.</p>
+                    <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
+                        dxgi.dll: 441930253ab38e8df86eb571175b37b047b2b7c2e55338c92885b9ff6aa526dc
+                    </div>
                 </div>
             </div>
         </div>
