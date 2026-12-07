@@ -142,6 +142,7 @@ extern "system" {
     fn SetForegroundWindow(hwnd: HWND) -> BOOL;
     fn GetForegroundWindow() -> HWND;
     fn GetWindowThreadProcessId(hwnd: HWND, lpdwProcessId: *mut u32) -> u32;
+    fn GetClassNameA(hwnd: HWND, lpClassName: *mut u8, nMaxCount: i32) -> i32;
     fn GetWindowRect(hwnd: HWND, lpRect: *mut RECT) -> BOOL;
     fn IsWindowVisible(hwnd: HWND) -> BOOL;
     fn EnumWindows(lpEnumFunc: unsafe extern "system" fn(HWND, LPARAM) -> BOOL, lParam: LPARAM) -> BOOL;
@@ -238,30 +239,55 @@ struct EnumCtx {
     pid: u32,
     exclude: HWND,
     found: HWND,
+    best_area: i64,
+}
+
+unsafe fn is_console_window(hwnd: HWND) -> bool {
+    let mut cls = [0u8; 64];
+    let n = GetClassNameA(hwnd, cls.as_mut_ptr(), cls.len() as i32) as usize;
+    if n == 0 { return false; }
+    let s = std::str::from_utf8(&cls[..n]).unwrap_or("");
+    s.eq_ignore_ascii_case("ConsoleWindowClass") || s.eq_ignore_ascii_case("PseudoConsoleWindow")
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let ctx = &mut *(lparam as *mut EnumCtx);
-    if hwnd == ctx.exclude || IsWindowVisible(hwnd) == 0 {
+    if hwnd == ctx.exclude || IsWindowVisible(hwnd) == 0 || is_console_window(hwnd) {
         return 1;
     }
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, &mut pid);
     if pid == ctx.pid {
         let mut r = RECT::default();
-        if GetWindowRect(hwnd, &mut r) != 0 && (r.right - r.left) >= 320 && (r.bottom - r.top) >= 240 {
-            ctx.found = hwnd;
-            return 0;
+        if GetWindowRect(hwnd, &mut r) != 0 {
+            let w = (r.right - r.left) as i64;
+            let h = (r.bottom - r.top) as i64;
+            let area = w * h;
+            if w >= 320 && h >= 240 && area > ctx.best_area {
+                ctx.best_area = area;
+                ctx.found = hwnd;
+            }
         }
     }
     1
 }
 
 unsafe fn find_game_window(exclude: HWND) -> HWND {
+    // Primeiro tenta a janela em foco se pertencer ao nosso processo (e nao for console)
+    let fg = GetForegroundWindow();
+    if !fg.is_null() && fg != exclude && !is_console_window(fg) {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, &mut pid);
+        if pid == GetCurrentProcessId() {
+            return fg;
+        }
+    }
+    // Senao escolhe a maior janela visivel do processo (ignorando ConsoleWindowClass)
     let mut ctx = EnumCtx {
         pid: GetCurrentProcessId(),
         exclude,
         found: std::ptr::null_mut(),
+        best_area: 0,
     };
     EnumWindows(enum_proc, &mut ctx as *mut EnumCtx as LPARAM);
     ctx.found
@@ -348,8 +374,11 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             )
         };
 
-        draw_panel(mem_dc, 16, 14, 650.min(w - 16), 44, rgb(14, 16, 26), pill_border);
-        draw_text_line(mem_dc, &pill_text, 28, 16, 640.min(w - 24), 42, pill_color);
+        // 1. Top-center Status & Anti-Cheat Pill (nao sobrepoe o monitor de FPS no canto superior esquerdo)
+        let pill_w = 640.min(w - 32);
+        let pill_x = ((w - pill_w) / 2).max(16);
+        draw_panel(mem_dc, pill_x, 12, pill_x + pill_w, 42, rgb(14, 16, 26), pill_border);
+        draw_text_line(mem_dc, &pill_text, pill_x + 14, 14, pill_x + pill_w - 10, 40, pill_color);
 
         // 2. Bottom-left Chat Feed + Input (`T`)
         let recent_count = shared

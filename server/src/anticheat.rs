@@ -60,6 +60,7 @@ pub struct PlayerAcState {
     pub has_motion: bool,
     pub last_motion: PlayerMotion,
     pub last_motion_at: Instant,
+    pub last_strike_at: Option<Instant>,
 }
 
 impl PlayerAcState {
@@ -70,6 +71,7 @@ impl PlayerAcState {
             has_motion: false,
             last_motion: PlayerMotion::default(),
             last_motion_at: Instant::now(),
+            last_strike_at: None,
         }
     }
 }
@@ -303,6 +305,7 @@ impl AntiCheatEngine {
 
             if dist > self.cfg.max_teleport_dist {
                 st.violations = st.violations.saturating_add(2);
+                st.last_strike_at = Some(now);
                 let kick = st.violations >= self.cfg.max_violations;
                 return Err((
                     KICK_SPEED_TELEPORT,
@@ -312,7 +315,17 @@ impl AntiCheatEngine {
             }
 
             if speed > self.cfg.max_speed_mps {
-                st.violations = st.violations.saturating_add(1);
+                // Evita cascata de 5 strikes a partir de um unico pico de frame/loading:
+                // conta no maximo 1 strike a cada 400ms e re-ancora a posicao se o jogador ficou
+                // estavel por >1s sem aceitar pacote.
+                let cooldown_ok = st
+                    .last_strike_at
+                    .map(|t| now.duration_since(t) >= Duration::from_millis(400))
+                    .unwrap_or(true);
+                if cooldown_ok {
+                    st.violations = st.violations.saturating_add(1);
+                    st.last_strike_at = Some(now);
+                }
                 let kick = st.violations >= self.cfg.max_violations;
                 return Err((
                     KICK_SPEED_TELEPORT,
