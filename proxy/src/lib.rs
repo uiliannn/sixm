@@ -6,12 +6,15 @@
 
 #![allow(non_snake_case)]
 
+mod memory;
+mod overlay;
+
 use std::ffi::{c_void, CString};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use sixm_protocol::{sha256_hex, AC_FLAG_DEBUGGER, AC_FLAG_SUSPICIOUS_DLL};
@@ -251,30 +254,99 @@ fn bootstrap_sixm() {
         return;
     }
 
+    let mut bridge = memory::GameBridge::new();
+    if let Some(p) = bridge.profile_path() {
+        log_line(
+            &log_path,
+            &format!(
+                "[SixM] Perfil RVA carregado de {:?} (active={})",
+                p,
+                bridge.profile.is_active()
+            ),
+        );
+    } else {
+        log_line(
+            &log_path,
+            "[SixM] Nenhum sixm-rvas.json encontrado; sync de posicao em modo passivo (chat/players ativos).",
+        );
+    }
+
+    let overlay_state = Arc::new(Mutex::new(overlay::OverlayShared {
+        rva_active: bridge.profile.is_active(),
+        ..Default::default()
+    }));
+    overlay::spawn_overlay(Arc::clone(&overlay_state), &STOP_FLAG);
+
     log_line(&log_path, &format!("[SixM] Sessao iniciada via {:?}; aguardando handshake Anti-Cheat UDP...", session_path));
 
     let mut logged_conn = false;
+    let mut logged_kick = false;
     while !STOP_FLAG.load(Ordering::Relaxed) {
         let mut kick_code: u16 = 0;
         let mut kick_buf = [0u8; 160];
-        if unsafe { sixm_client::sixm_get_kick_reason(&mut kick_code, kick_buf.as_mut_ptr(), kick_buf.len() as u32) } == 1 {
+        if !logged_kick
+            && unsafe {
+                sixm_client::sixm_get_kick_reason(
+                    &mut kick_code,
+                    kick_buf.as_mut_ptr(),
+                    kick_buf.len() as u32,
+                )
+            } == 1
+        {
+            logged_kick = true;
             let reason = std::ffi::CStr::from_bytes_until_nul(&kick_buf)
-                .ok().and_then(|c| c.to_str().ok()).unwrap_or("Desconectado");
-            log_line(&log_path, &format!("[SixM-AC] Desconectado pelo servidor (code={}): {}", kick_code, reason));
-            break;
+                .ok()
+                .and_then(|c| c.to_str().ok())
+                .unwrap_or("Desconectado");
+            let msg = format!("({}) {}", kick_code, reason);
+            log_line(&log_path, &format!("[SixM-AC] Desconectado pelo servidor {}", msg));
+            if let Ok(mut st) = overlay_state.lock() {
+                st.kick_banner = Some(msg);
+            }
         }
 
-        if !logged_conn && sixm_client::sixm_is_connected() == 1 {
-            logged_conn = true;
-            let pid = sixm_client::sixm_get_local_player_id();
+        if sixm_client::sixm_is_connected() == 1 {
             let mut h = 0u8;
             let mut m = 0u8;
             let mut w = 0u8;
             unsafe { sixm_client::sixm_get_world_state(&mut h, &mut m, &mut w); }
-            log_line(&log_path, &format!("[SixM] Conectado (AC verificado)! player_id={} world={:02}:{:02} weather={}", pid, h, m, w));
+
+            if !logged_conn {
+                logged_conn = true;
+                let pid = sixm_client::sixm_get_local_player_id();
+                log_line(
+                    &log_path,
+                    &format!(
+                        "[SixM] Conectado (AC verificado)! player_id={} world={:02}:{:02} weather={}",
+                        pid, h, m, w
+                    ),
+                );
+                if let Ok(mut st) = overlay_state.lock() {
+                    st.push_chat(
+                        "SixM".into(),
+                        format!("Conectado (ID #{}). Pressione T para chat ou segure Tab para jogadores.", pid),
+                    );
+                }
+            }
+
+            // Sincroniza posicao/vida local -> servidor e aplica relogio autoritativo do servidor
+            if let Some(motion) = bridge.read_local_motion() {
+                sixm_client::sixm_set_local_state(
+                    motion.x,
+                    motion.y,
+                    motion.z,
+                    motion.heading,
+                    motion.vx,
+                    motion.vy,
+                    motion.vz,
+                    motion.health,
+                    motion.flags,
+                );
+            }
+            bridge.apply_world_clock(h, m);
         }
 
-        // Poll chat incoming para log (ponte de overlay ImGui entra no proximo passo)
+        // Poll chat incoming -> log + overlay HUD
         let mut ev = sixm_client::SixMChatEvent {
             sender_id: 0,
             sender_name: [0; 32],
@@ -286,6 +358,9 @@ fn bootstrap_sixm() {
             let text = std::ffi::CStr::from_bytes_until_nul(&ev.text)
                 .ok().and_then(|c| c.to_str().ok()).unwrap_or("");
             log_line(&log_path, &format!("[Chat] {}: {}", name, text));
+            if let Ok(mut st) = overlay_state.lock() {
+                st.push_chat(name.to_string(), text.to_string());
+            }
         }
 
         std::thread::sleep(Duration::from_millis(50));

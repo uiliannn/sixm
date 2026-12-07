@@ -1,0 +1,638 @@
+//! SixM Fork-Agnostic In-Game HUD Overlay (Chat `T` + Player List `Tab` + Status/AC Pill)
+//!
+//! - Renderer-agnostic (funciona sobre DX12, DLSS, FSR, FrameGen e qualquer fork sem hooks invasivos).
+//! - Double-buffered GDI com janela Win32 layered/transparente sincronizada ao HWND do jogo.
+//! - Zero cheats: exibe apenas status SixM/AC, chat multiplayer e lista de jogadores conectados.
+
+#![allow(non_snake_case, non_camel_case_types)]
+
+use std::collections::VecDeque;
+use std::ffi::{c_void, CStr, CString};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+type HWND = *mut c_void;
+type HDC = *mut c_void;
+type HBITMAP = *mut c_void;
+type HBRUSH = *mut c_void;
+type HPEN = *mut c_void;
+type HFONT = *mut c_void;
+type HGDIOBJ = *mut c_void;
+type HINSTANCE = *mut c_void;
+type LPARAM = isize;
+type WPARAM = usize;
+type LRESULT = isize;
+type BOOL = i32;
+
+const WS_POPUP: u32 = 0x8000_0000;
+const WS_EX_TOPMOST: u32 = 0x0000_0008;
+const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_EX_LAYERED: u32 = 0x0008_0000;
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+const GWL_EXSTYLE: i32 = -20;
+
+const LWA_COLORKEY: u32 = 0x0000_0001;
+const LWA_ALPHA: u32 = 0x0000_0002;
+const SW_SHOWNOACTIVATE: i32 = 4;
+const SW_HIDE: i32 = 0;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_SHOWWINDOW: u32 = 0x0040;
+const HWND_TOPMOST: HWND = -1isize as HWND;
+
+const WM_PAINT: u32 = 0x000F;
+const WM_DESTROY: u32 = 0x0002;
+const WM_KEYDOWN: u32 = 0x0100;
+const WM_CHAR: u32 = 0x0102;
+const WM_TIMER: u32 = 0x0113;
+
+const PM_REMOVE: u32 = 0x0001;
+const TRANSPARENT_BK: i32 = 1;
+const SRCCOPY: u32 = 0x00CC_0020;
+
+const VK_TAB: i32 = 0x09;
+const VK_RETURN: i32 = 0x0D;
+const VK_ESCAPE: i32 = 0x1B;
+const VK_BACK: i32 = 0x08;
+const VK_T: i32 = 0x54;
+const VK_F9: i32 = 0x78;
+
+const COLOR_KEY: u32 = 0x00FF_00FF; // Magenta colorkey (transparente)
+
+const fn rgb(r: u8, g: u8, b: u8) -> u32 {
+    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct RECT {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[repr(C)]
+struct POINT {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct MSG {
+    hwnd: HWND,
+    message: u32,
+    wParam: WPARAM,
+    lParam: LPARAM,
+    time: u32,
+    pt: POINT,
+    lPrivate: u32,
+}
+
+#[repr(C)]
+struct WNDCLASSEXA {
+    cbSize: u32,
+    style: u32,
+    lpfnWndProc: Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>,
+    cbClsExtra: i32,
+    cbWndExtra: i32,
+    hInstance: HINSTANCE,
+    hIcon: *mut c_void,
+    hCursor: *mut c_void,
+    hbrBackground: HBRUSH,
+    lpszMenuName: *const u8,
+    lpszClassName: *const u8,
+    hIconSm: *mut c_void,
+}
+
+#[repr(C)]
+struct PAINTSTRUCT {
+    hdc: HDC,
+    fErase: BOOL,
+    rcPaint: RECT,
+    fRestore: BOOL,
+    fIncUpdate: BOOL,
+    rgbReserved: [u8; 32],
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClassExA(wc: *const WNDCLASSEXA) -> u16;
+    fn CreateWindowExA(
+        dwExStyle: u32,
+        lpClassName: *const u8,
+        lpWindowName: *const u8,
+        dwStyle: u32,
+        x: i32,
+        y: i32,
+        nWidth: i32,
+        nHeight: i32,
+        hWndParent: HWND,
+        hMenu: *mut c_void,
+        hInstance: HINSTANCE,
+        lpParam: *mut c_void,
+    ) -> HWND;
+    fn DefWindowProcA(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
+    fn SetLayeredWindowAttributes(hwnd: HWND, crKey: u32, bAlpha: u8, dwFlags: u32) -> BOOL;
+    fn ShowWindow(hwnd: HWND, nCmdShow: i32) -> BOOL;
+    fn SetWindowPos(hwnd: HWND, insertAfter: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> BOOL;
+    fn GetWindowLongA(hwnd: HWND, nIndex: i32) -> i32;
+    fn SetWindowLongA(hwnd: HWND, nIndex: i32, dwNewLong: i32) -> i32;
+    fn SetForegroundWindow(hwnd: HWND) -> BOOL;
+    fn GetForegroundWindow() -> HWND;
+    fn GetWindowThreadProcessId(hwnd: HWND, lpdwProcessId: *mut u32) -> u32;
+    fn GetWindowRect(hwnd: HWND, lpRect: *mut RECT) -> BOOL;
+    fn IsWindowVisible(hwnd: HWND) -> BOOL;
+    fn EnumWindows(lpEnumFunc: unsafe extern "system" fn(HWND, LPARAM) -> BOOL, lParam: LPARAM) -> BOOL;
+    fn PeekMessageA(lpMsg: *mut MSG, hwnd: HWND, min: u32, max: u32, remove: u32) -> BOOL;
+    fn TranslateMessage(lpMsg: *const MSG) -> BOOL;
+    fn DispatchMessageA(lpMsg: *const MSG) -> LRESULT;
+    fn InvalidateRect(hwnd: HWND, lpRect: *const RECT, bErase: BOOL) -> BOOL;
+    fn BeginPaint(hwnd: HWND, lpPaint: *mut PAINTSTRUCT) -> HDC;
+    fn EndPaint(hwnd: HWND, lpPaint: *const PAINTSTRUCT) -> BOOL;
+    fn FillRect(hdc: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
+    fn DrawTextA(hdc: HDC, lpchText: *const u8, cchText: i32, lprc: *mut RECT, format: u32) -> i32;
+    fn GetAsyncKeyState(vKey: i32) -> i16;
+    fn SetTimer(hwnd: HWND, nIDEvent: usize, uElapse: u32, lpTimerFunc: *const c_void) -> usize;
+    fn DestroyWindow(hwnd: HWND) -> BOOL;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateCompatibleDC(hdc: HDC) -> HDC;
+    fn DeleteDC(hdc: HDC) -> BOOL;
+    fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HBITMAP;
+    fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
+    fn DeleteObject(ho: HGDIOBJ) -> BOOL;
+    fn BitBlt(hdc: HDC, x: i32, y: i32, cx: i32, cy: i32, src: HDC, x1: i32, y1: i32, rop: u32) -> BOOL;
+    fn CreateSolidBrush(color: u32) -> HBRUSH;
+    fn CreatePen(iStyle: i32, cWidth: i32, color: u32) -> HPEN;
+    fn RoundRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32, w: i32, h: i32) -> BOOL;
+    fn SetBkMode(hdc: HDC, mode: i32) -> i32;
+    fn SetTextColor(hdc: HDC, color: u32) -> u32;
+    fn CreateFontA(
+        cHeight: i32, cWidth: i32, cEscapement: i32, cOrientation: i32, cWeight: i32,
+        bItalic: u32, bUnderline: u32, bStrikeOut: u32, iCharSet: u32,
+        iOutPrecision: u32, iClipPrecision: u32, iQuality: u32, iPitchAndFamily: u32,
+        pszFaceName: *const u8,
+    ) -> HFONT;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleA(lpModuleName: *const u8) -> HINSTANCE;
+    fn GetCurrentProcessId() -> u32;
+}
+
+pub struct ChatLine {
+    pub sender: String,
+    pub text: String,
+    pub at: Instant,
+}
+
+pub struct OverlayShared {
+    pub visible: bool,
+    pub chat_open: bool,
+    pub tab_held: bool,
+    pub chat_input: String,
+    pub chat_lines: VecDeque<ChatLine>,
+    pub kick_banner: Option<String>,
+    pub rva_active: bool,
+    pub game_hwnd: usize,
+    pub overlay_hwnd: usize,
+}
+
+impl Default for OverlayShared {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            chat_open: false,
+            tab_held: false,
+            chat_input: String::new(),
+            chat_lines: VecDeque::new(),
+            kick_banner: None,
+            rva_active: false,
+            game_hwnd: 0,
+            overlay_hwnd: 0,
+        }
+    }
+}
+
+impl OverlayShared {
+    pub fn push_chat(&mut self, sender: String, text: String) {
+        if self.chat_lines.len() >= 10 {
+            self.chat_lines.pop_front();
+        }
+        self.chat_lines.push_back(ChatLine {
+            sender,
+            text,
+            at: Instant::now(),
+        });
+    }
+}
+
+static OVERLAY_PTR: std::sync::OnceLock<Arc<Mutex<OverlayShared>>> = std::sync::OnceLock::new();
+
+struct EnumCtx {
+    pid: u32,
+    exclude: HWND,
+    found: HWND,
+}
+
+unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam as *mut EnumCtx);
+    if hwnd == ctx.exclude || IsWindowVisible(hwnd) == 0 {
+        return 1;
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == ctx.pid {
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r) != 0 && (r.right - r.left) >= 320 && (r.bottom - r.top) >= 240 {
+            ctx.found = hwnd;
+            return 0;
+        }
+    }
+    1
+}
+
+unsafe fn find_game_window(exclude: HWND) -> HWND {
+    let mut ctx = EnumCtx {
+        pid: GetCurrentProcessId(),
+        exclude,
+        found: std::ptr::null_mut(),
+    };
+    EnumWindows(enum_proc, &mut ctx as *mut EnumCtx as LPARAM);
+    ctx.found
+}
+
+unsafe fn set_click_through(hwnd: HWND, click_through: bool) {
+    let ex = GetWindowLongA(hwnd, GWL_EXSTYLE) as u32;
+    let new_ex = if click_through {
+        ex | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
+    } else {
+        ex & !(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
+    };
+    SetWindowLongA(hwnd, GWL_EXSTYLE, new_ex as i32);
+}
+
+unsafe fn draw_panel(hdc: HDC, l: i32, t: i32, r: i32, b: i32, bg: u32, border: u32) {
+    let brush = CreateSolidBrush(bg);
+    let pen = CreatePen(0, 1, border);
+    let old_b = SelectObject(hdc, brush);
+    let old_p = SelectObject(hdc, pen);
+    RoundRect(hdc, l, t, r, b, 10, 10);
+    SelectObject(hdc, old_b);
+    SelectObject(hdc, old_p);
+    DeleteObject(brush);
+    DeleteObject(pen);
+}
+
+unsafe fn draw_text_line(hdc: HDC, text: &str, l: i32, t: i32, r: i32, b: i32, color: u32) {
+    SetTextColor(hdc, color);
+    let mut rc = RECT { left: l, top: t, right: r, bottom: b };
+    let bytes = text.as_bytes();
+    DrawTextA(hdc, bytes.as_ptr(), bytes.len() as i32, &mut rc, 0x0000_0020 | 0x0000_0004); // DT_SINGLELINE | DT_VCENTER
+}
+
+unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
+    let mut rc = RECT::default();
+    GetWindowRect(hwnd, &mut rc);
+    let w = (rc.right - rc.left).max(1);
+    let h = (rc.bottom - rc.top).max(1);
+
+    let mem_dc = CreateCompatibleDC(hdc);
+    let bmp = CreateCompatibleBitmap(hdc, w, h);
+    let old_bmp = SelectObject(mem_dc, bmp);
+
+    // Fundo magenta transparente (colorkey)
+    let key_brush = CreateSolidBrush(COLOR_KEY);
+    let full = RECT { left: 0, top: 0, right: w, bottom: h };
+    FillRect(mem_dc, &full, key_brush);
+    DeleteObject(key_brush);
+
+    if shared.visible {
+        SetBkMode(mem_dc, TRANSPARENT_BK);
+        let font = CreateFontA(
+            16, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, b"Segoe UI\0".as_ptr(),
+        );
+        let old_font = SelectObject(mem_dc, font);
+
+        let connected = sixm_client::sixm_is_connected() == 1;
+        let pid = sixm_client::sixm_get_local_player_id();
+        let rtt = sixm_client::sixm_get_rtt_ms();
+        let mut wh = 12u8;
+        let mut wm = 0u8;
+        let mut ww = 0u8;
+        sixm_client::sixm_get_world_state(&mut wh, &mut wm, &mut ww);
+
+        // 1. Top-left Status & Anti-Cheat Pill
+        let (pill_text, pill_border, pill_color) = if let Some(ref kick) = shared.kick_banner {
+            (format!("SixM-AC KICK: {}", kick), rgb(255, 70, 90), rgb(255, 130, 140))
+        } else if connected {
+            let sync_tag = if shared.rva_active { "Sync ON" } else { "Passivo" };
+            (
+                format!(
+                    "SixM  |  ID #{}  |  {} ms  |  {:02}:{:02}  |  AC OK  |  {}   [T Chat | Tab Players | F9 HUD]",
+                    pid, rtt, wh, wm, sync_tag
+                ),
+                rgb(255, 64, 160),
+                rgb(240, 244, 255),
+            )
+        } else {
+            (
+                "SixM  |  Conectando ao servidor (Anti-Cheat Handshake)...".into(),
+                rgb(0, 210, 255),
+                rgb(200, 230, 255),
+            )
+        };
+
+        draw_panel(mem_dc, 16, 14, 650.min(w - 16), 44, rgb(14, 16, 26), pill_border);
+        draw_text_line(mem_dc, &pill_text, 28, 16, 640.min(w - 24), 42, pill_color);
+
+        // 2. Bottom-left Chat Feed + Input (`T`)
+        let recent_count = shared
+            .chat_lines
+            .iter()
+            .filter(|l| shared.chat_open || l.at.elapsed() < Duration::from_secs(12))
+            .count();
+
+        if shared.chat_open || recent_count > 0 {
+            let box_w = 460.min(w - 32);
+            let lines_h = (recent_count.min(8) as i32) * 22;
+            let input_h = if shared.chat_open { 34 } else { 0 };
+            let box_h = (lines_h + input_h + 18).max(48);
+            let top = (h - box_h - 24).max(60);
+
+            draw_panel(mem_dc, 16, top, 16 + box_w, top + box_h, rgb(12, 14, 24), rgb(0, 200, 255));
+
+            let mut y = top + 8;
+            for line in shared
+                .chat_lines
+                .iter()
+                .filter(|l| shared.chat_open || l.at.elapsed() < Duration::from_secs(12))
+                .rev()
+                .take(8)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+            {
+                let msg = format!("[{}] {}", line.sender, line.text);
+                draw_text_line(mem_dc, &msg, 26, y, 16 + box_w - 10, y + 20, rgb(235, 240, 250));
+                y += 22;
+            }
+
+            if shared.chat_open {
+                let in_top = top + box_h - 36;
+                draw_panel(mem_dc, 24, in_top, 16 + box_w - 8, in_top + 28, rgb(24, 28, 44), rgb(255, 64, 160));
+                let prompt = format!("> {}_", shared.chat_input);
+                draw_text_line(mem_dc, &prompt, 32, in_top + 2, 16 + box_w - 16, in_top + 26, rgb(255, 255, 255));
+            }
+        }
+
+        // 3. Center-top Player List (`Tab`)
+        if shared.tab_held && connected {
+            let mut remotes = [sixm_client::SixMRemotePlayer {
+                player_id: 0,
+                x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
+                vx: 0.0, vy: 0.0, vz: 0.0,
+                health: 100, flags: 0,
+                name: [0; 32],
+            }; 32];
+            let count = sixm_client::sixm_get_remote_players(remotes.as_mut_ptr(), 32) as usize;
+
+            let tbl_w = 500.min(w - 40);
+            let tbl_x = (w - tbl_w) / 2;
+            let tbl_y = 70;
+            let row_h = 24;
+            let tbl_h = 44 + ((count + 1) as i32) * row_h + 12;
+
+            draw_panel(mem_dc, tbl_x, tbl_y, tbl_x + tbl_w, tbl_y + tbl_h, rgb(14, 16, 28), rgb(255, 64, 160));
+            let title = format!("SixM Jogadores Online ({})  •  Relogio {:02}:{:02}", count + 1, wh, wm);
+            draw_text_line(mem_dc, &title, tbl_x + 14, tbl_y + 8, tbl_x + tbl_w - 14, tbl_y + 32, rgb(0, 225, 255));
+
+            let mut ry = tbl_y + 38;
+            let me_row = format!("#{}  Voce (Local)                 Ping: {} ms   AC: OK", pid, rtt);
+            draw_text_line(mem_dc, &me_row, tbl_x + 16, ry, tbl_x + tbl_w - 16, ry + row_h, rgb(140, 255, 190));
+            ry += row_h;
+
+            for rp in remotes.iter().take(count) {
+                let name = CStr::from_bytes_until_nul(&rp.name)
+                    .ok()
+                    .and_then(|c| c.to_str().ok())
+                    .unwrap_or("Jogador");
+                let row = format!(
+                    "#{}  {:<18}  ({:.0}, {:.0}, {:.0})   HP: {}",
+                    rp.player_id, name, rp.x, rp.y, rp.z, rp.health
+                );
+                draw_text_line(mem_dc, &row, tbl_x + 16, ry, tbl_x + tbl_w - 16, ry + row_h, rgb(235, 240, 255));
+                ry += row_h;
+            }
+        }
+
+        SelectObject(mem_dc, old_font);
+        DeleteObject(font);
+    }
+
+    BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+    SelectObject(mem_dc, old_bmp);
+    DeleteObject(bmp);
+    DeleteDC(mem_dc);
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            if let Some(lock) = OVERLAY_PTR.get() {
+                if let Ok(st) = lock.lock() {
+                    paint_hud(hwnd, hdc, &st);
+                }
+            }
+            EndPaint(hwnd, &ps);
+            0
+        }
+        WM_KEYDOWN => {
+            let vk = wParam as i32;
+            if let Some(lock) = OVERLAY_PTR.get() {
+                if let Ok(mut st) = lock.lock() {
+                    if st.chat_open {
+                        if vk == VK_ESCAPE {
+                            st.chat_open = false;
+                            st.chat_input.clear();
+                            let game = st.game_hwnd as HWND;
+                            set_click_through(hwnd, true);
+                            if !game.is_null() {
+                                SetForegroundWindow(game);
+                            }
+                            InvalidateRect(hwnd, std::ptr::null(), 0);
+                            return 0;
+                        } else if vk == VK_RETURN {
+                            let text = st.chat_input.trim().to_string();
+                            st.chat_input.clear();
+                            st.chat_open = false;
+                            let game = st.game_hwnd as HWND;
+                            set_click_through(hwnd, true);
+                            if !text.is_empty() {
+                                if let Ok(c) = CString::new(text.as_bytes()) {
+                                    sixm_client::sixm_send_chat(c.as_ptr());
+                                }
+                            }
+                            if !game.is_null() {
+                                SetForegroundWindow(game);
+                            }
+                            InvalidateRect(hwnd, std::ptr::null(), 0);
+                            return 0;
+                        } else if vk == VK_BACK {
+                            st.chat_input.pop();
+                            InvalidateRect(hwnd, std::ptr::null(), 0);
+                            return 0;
+                        }
+                    }
+                }
+            }
+            DefWindowProcA(hwnd, msg, wParam, lParam)
+        }
+        WM_CHAR => {
+            if let Some(lock) = OVERLAY_PTR.get() {
+                if let Ok(mut st) = lock.lock() {
+                    if st.chat_open {
+                        if let Some(ch) = char::from_u32(wParam as u32) {
+                            if !ch.is_control() && st.chat_input.len() < 200 {
+                                st.chat_input.push(ch);
+                                InvalidateRect(hwnd, std::ptr::null(), 0);
+                            }
+                        }
+                        return 0;
+                    }
+                }
+            }
+            DefWindowProcA(hwnd, msg, wParam, lParam)
+        }
+        WM_TIMER => {
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        WM_DESTROY => 0,
+        _ => DefWindowProcA(hwnd, msg, wParam, lParam),
+    }
+}
+
+pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBool) {
+    let _ = OVERLAY_PTR.set(Arc::clone(&shared));
+
+    std::thread::spawn(move || unsafe {
+        let hinst = GetModuleHandleA(std::ptr::null());
+        let cls = b"SixMHudOverlayClass\0";
+        let wc = WNDCLASSEXA {
+            cbSize: std::mem::size_of::<WNDCLASSEXA>() as u32,
+            style: 0,
+            lpfnWndProc: Some(wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: std::ptr::null_mut(),
+            hCursor: std::ptr::null_mut(),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: cls.as_ptr(),
+            hIconSm: std::ptr::null_mut(),
+        };
+        RegisterClassExA(&wc);
+
+        let hwnd = CreateWindowExA(
+            WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            cls.as_ptr(),
+            b"SixM HUD\0".as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            1280,
+            720,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null_mut(),
+        );
+        if hwnd.is_null() {
+            return;
+        }
+
+        SetLayeredWindowAttributes(hwnd, COLOR_KEY, 235, LWA_COLORKEY | LWA_ALPHA);
+        SetTimer(hwnd, 1, 50, std::ptr::null());
+
+        if let Ok(mut st) = shared.lock() {
+            st.overlay_hwnd = hwnd as usize;
+        }
+
+        let mut prev_t = false;
+        let mut prev_f9 = false;
+        let mut shown = false;
+
+        while !stop.load(Ordering::Relaxed) {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageA(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageA(&msg);
+            }
+
+            let game = find_game_window(hwnd);
+            if !game.is_null() {
+                let mut gr = RECT::default();
+                if GetWindowRect(game, &mut gr) != 0 {
+                    let gw = (gr.right - gr.left).max(320);
+                    let gh = (gr.bottom - gr.top).max(240);
+                    let fg = GetForegroundWindow();
+                    let active = fg == game || fg == hwnd;
+
+                    if active {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            gr.left,
+                            gr.top,
+                            gw,
+                            gh,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                        if !shown {
+                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                            shown = true;
+                        }
+
+                        let t_down = (GetAsyncKeyState(VK_T) as u16 & 0x8000) != 0;
+                        let f9_down = (GetAsyncKeyState(VK_F9) as u16 & 0x8000) != 0;
+                        let tab_down = (GetAsyncKeyState(VK_TAB) as u16 & 0x8000) != 0;
+
+                        if let Ok(mut st) = shared.lock() {
+                            st.game_hwnd = game as usize;
+                            st.tab_held = tab_down && !st.chat_open;
+
+                            if f9_down && !prev_f9 {
+                                st.visible = !st.visible;
+                            }
+                            if t_down && !prev_t && !st.chat_open && fg == game {
+                                st.chat_open = true;
+                                st.chat_input.clear();
+                                set_click_through(hwnd, false);
+                                SetForegroundWindow(hwnd);
+                            }
+                        }
+
+                        prev_t = t_down;
+                        prev_f9 = f9_down;
+                    } else if shown {
+                        ShowWindow(hwnd, SW_HIDE);
+                        shown = false;
+                    }
+                }
+            }
+
+            std::thread::sleep(Duration::from_millis(16));
+        }
+
+        DestroyWindow(hwnd);
+    });
+}

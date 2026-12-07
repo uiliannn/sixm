@@ -1,0 +1,14 @@
+{
+  "notes": "SixM Cleanroom RVA Profile (somente leitura de posicao/heading/vida + sync de relogio do servidor; zero cheats). Preencha conforme o binario do seu fork e salve como sixm-rvas.json ao lado do executavel.",
+  "globals": {
+    "local_player_ped": "0x0",
+    "clock_datetime": "0x0"
+  },
+  "offsets": {
+    "ped_pos_packed": "0x0",
+    "ped_forward_vec": "0x0",
+    "health_comp_cur_off": "0x0",
+    "clock_hour": "0x0",
+    "clock_minute": "0x0"
+  }
+}
