@@ -711,10 +711,11 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
 
         let mut shown = false;
         let mut prev_keys = [false; 256];
+        let mut tick_n: u32 = 0;
 
         while !stop.load(Ordering::Relaxed) {
             let mut msg: MSG = std::mem::zeroed();
-            while PeekMessageA(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+            while PeekMessageA(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
                 TranslateMessage(&msg);
                 DispatchMessageA(&msg);
             }
@@ -726,7 +727,12 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                     let gw = (gr.right - gr.left).max(320);
                     let gh = (gr.bottom - gr.top).max(240);
                     let fg = GetForegroundWindow();
-                    let active = fg == game || fg == hwnd;
+                    let mut fg_pid = 0u32;
+                    if !fg.is_null() {
+                        GetWindowThreadProcessId(fg, &mut fg_pid);
+                    }
+                    // Ativo sempre que qualquer janela do processo do jogo (nao-console) estiver em foco
+                    let active = (fg == game || fg == hwnd || (fg_pid == GetCurrentProcessId() && !is_console_window(fg)));
 
                     if let Ok(mut st) = shared.lock() {
                         st.game_hwnd = game as usize;
@@ -750,6 +756,10 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                             shown = true;
                         }
                         poll_keyboard_input(hwnd, &shared, &mut prev_keys);
+                        tick_n = tick_n.wrapping_add(1);
+                        if tick_n % 3 == 0 {
+                            InvalidateRect(hwnd, std::ptr::null(), 0);
+                        }
                     } else if shown {
                         ShowWindow(hwnd, SW_HIDE);
                         shown = false;
