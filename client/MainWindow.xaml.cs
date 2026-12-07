@@ -68,8 +68,28 @@ namespace SixM
                 {
                     await CaptureAllPagesAsync(args[idx + 1]);
                     Application.Current.Shutdown();
+                    return;
                 }
+
+                await CheckForClientUpdateAsync();
             };
+        }
+
+        private async Task CheckForClientUpdateAsync()
+        {
+            var (hasUpdate, manifest, _) = await Updater.CheckAsync("https://sixm.uilian.cloud");
+            if (!hasUpdate || manifest == null) return;
+
+            var res = MessageBox.Show(
+                $"Nova versao do SixM Client disponivel: v{manifest.Version} (atual v{Updater.CurrentVersion}).\n\nDeseja baixar e instalar agora (com verificacao SHA-256)?",
+                "Atualizacao SixM",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (res != MessageBoxResult.Yes) return;
+
+            var (ok, msg) = await Updater.DownloadAndStageAsync(manifest);
+            MessageBox.Show(msg, ok ? "Atualizacao Concluida" : "Erro na Atualizacao", MessageBoxButton.OK,
+                ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
 
         private async Task CaptureAllPagesAsync(string outDir)

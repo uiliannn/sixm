@@ -1,6 +1,7 @@
-//! SixM Dedicated Server Core Engine (UDP 20 Hz, Anti-Cheat v1, zero external deps)
+//! SixM Dedicated Server Core Engine (UDP 20 Hz, Anti-Cheat v1, M7 PvP, M9 RP Commands, M10 AOI)
 
 pub mod anticheat;
+pub mod commands;
 pub use anticheat::{AntiCheatConfig, AntiCheatEngine, PlayerAcState};
 
 use std::collections::HashMap;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sixm_protocol::{
-    Packet, PlayerMotion, RemotePlayerSnapshot, KICK_TEMP_BANNED, MAX_PACKET_SIZE,
+    Packet, PlayerMotion, RemotePlayerSnapshot, FLAG_DEAD, KICK_TEMP_BANNED, MAX_PACKET_SIZE,
 };
 
 #[derive(Debug, Clone)]
@@ -27,6 +28,12 @@ pub struct ServerConfig {
     pub server_key: String,
     pub public_udp: String,
     pub manifest_url: String,
+    pub aoi_radius_m: f32,
+    pub admin_password: String,
+    pub starting_cash: i64,
+    pub pvp_enabled: bool,
+    pub max_damage_per_hit: u16,
+    pub max_combat_range_m: f32,
     pub anticheat: AntiCheatConfig,
 }
 
@@ -35,7 +42,7 @@ impl Default for ServerConfig {
         Self {
             bind_addr: "0.0.0.0:30120".into(),
             server_name: "SixM Dedicated Server".into(),
-            max_players: 32,
+            max_players: 64,
             tick_rate: 20,
             start_hour: 16,
             start_minute: 30,
@@ -44,6 +51,12 @@ impl Default for ServerConfig {
             server_key: String::new(),
             public_udp: String::new(),
             manifest_url: String::new(),
+            aoi_radius_m: 300.0,
+            admin_password: String::new(),
+            starting_cash: 500,
+            pvp_enabled: true,
+            max_damage_per_hit: 100,
+            max_combat_range_m: 150.0,
             anticheat: AntiCheatConfig::default(),
         }
     }
@@ -66,6 +79,14 @@ master_url = https://sixm.uilian.cloud/api.php?action=heartbeat
 server_key =
 public_udp =
 manifest_url =
+
+# Escala & Gameplay (M7 PvP + M9 RP + M10 AOI)
+aoi_radius_m = 300.0
+admin_password =
+starting_cash = 500
+pvp_enabled = true
+max_damage_per_hit = 100
+max_combat_range_m = 150.0
 
 # Anti-Cheat v1 (autoridade do servidor)
 anticheat_enabled = true
@@ -102,6 +123,12 @@ ban_seconds = 300
                         "server_key" => cfg.server_key = v.into(),
                         "public_udp" => cfg.public_udp = v.into(),
                         "manifest_url" => cfg.manifest_url = v.into(),
+                        "aoi_radius_m" => if let Ok(n) = v.parse::<f32>() { cfg.aoi_radius_m = n.max(0.0); },
+                        "admin_password" => cfg.admin_password = v.into(),
+                        "starting_cash" => if let Ok(n) = v.parse::<i64>() { cfg.starting_cash = n.max(0); },
+                        "pvp_enabled" => cfg.pvp_enabled = v.eq_ignore_ascii_case("true") || v == "1",
+                        "max_damage_per_hit" => if let Ok(n) = v.parse::<u16>() { cfg.max_damage_per_hit = n.max(1); },
+                        "max_combat_range_m" => if let Ok(n) = v.parse::<f32>() { cfg.max_combat_range_m = n.max(5.0); },
                         "anticheat_enabled" => cfg.anticheat.enabled = v.eq_ignore_ascii_case("true") || v == "1",
                         "allowed_proxy_sha256" => {
                             cfg.anticheat.allowed_proxy_sha256 = v
@@ -126,14 +153,18 @@ ban_seconds = 300
     }
 }
 
-struct ConnectedPlayer {
-    id: u32,
-    name: String,
-    host_name: String,
-    motion: PlayerMotion,
-    last_seq: u32,
-    last_seen: Instant,
-    ac: PlayerAcState,
+pub struct ConnectedPlayer {
+    pub id: u32,
+    pub name: String,
+    pub host_name: String,
+    pub motion: PlayerMotion,
+    pub last_seq: u32,
+    pub last_seen: Instant,
+    pub hp: u16,
+    pub is_dead: bool,
+    pub cash: i64,
+    pub is_admin: bool,
+    pub ac: PlayerAcState,
 }
 
 pub struct RunningServer {
@@ -198,7 +229,7 @@ fn server_loop(
     let mut tick: u32 = 0;
     let mut world_hour = cfg.start_hour;
     let mut world_minute = cfg.start_minute;
-    let weather_id = cfg.weather_id;
+    let mut weather_id = cfg.weather_id;
 
     let tick_ms = (1000u64 / (cfg.tick_rate.max(1) as u64)).max(10);
     let tick_dur = Duration::from_millis(tick_ms);
@@ -220,9 +251,9 @@ fn server_loop(
                             &mut ac,
                             &mut next_id,
                             &cfg,
-                            world_hour,
-                            world_minute,
-                            weather_id,
+                            &mut world_hour,
+                            &mut world_minute,
+                            &mut weather_id,
                         );
                         online_count.store(players.len(), Ordering::Relaxed);
                     }
@@ -268,22 +299,55 @@ fn server_loop(
             }
             online_count.store(players.len(), Ordering::Relaxed);
 
-            // Broadcast WorldSnapshot para cada jogador (excluindo o proprio id)
+            // Broadcast WorldSnapshot com AOI (Area of Interest — M10: escala para 128+ jogadores)
             if !players.is_empty() {
+                let aoi_sq = if cfg.aoi_radius_m > 0.0 {
+                    Some(cfg.aoi_radius_m * cfg.aoi_radius_m)
+                } else {
+                    None
+                };
+
                 let all_snaps: Vec<RemotePlayerSnapshot> = players
                     .values()
-                    .map(|p| RemotePlayerSnapshot {
-                        player_id: p.id,
-                        motion: p.motion,
+                    .map(|p| {
+                        let mut m = p.motion;
+                        m.health = p.hp.min(m.health);
+                        if p.is_dead {
+                            m.flags |= FLAG_DEAD;
+                        }
+                        RemotePlayerSnapshot {
+                            player_id: p.id,
+                            motion: m,
+                        }
                     })
                     .collect();
 
                 for (addr, me) in &players {
-                    let others: Vec<RemotePlayerSnapshot> = all_snaps
+                    let me_at_origin =
+                        me.motion.x == 0.0 && me.motion.y == 0.0 && me.motion.z == 0.0;
+
+                    let mut nearby: Vec<(f32, RemotePlayerSnapshot)> = all_snaps
                         .iter()
                         .filter(|s| s.player_id != me.id)
-                        .cloned()
+                        .filter_map(|s| {
+                            let dx = s.motion.x - me.motion.x;
+                            let dy = s.motion.y - me.motion.y;
+                            let dz = s.motion.z - me.motion.z;
+                            let d2 = dx * dx + dy * dy + dz * dz;
+                            if let Some(limit_sq) = aoi_sq {
+                                let other_at_origin =
+                                    s.motion.x == 0.0 && s.motion.y == 0.0 && s.motion.z == 0.0;
+                                if !me_at_origin && !other_at_origin && d2 > limit_sq {
+                                    return None;
+                                }
+                            }
+                            Some((d2, s.clone()))
+                        })
                         .collect();
+
+                    nearby.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                    let others: Vec<RemotePlayerSnapshot> =
+                        nearby.into_iter().take(32).map(|(_, s)| s).collect();
 
                     let snap = Packet::WorldSnapshot {
                         server_tick: tick,
@@ -371,6 +435,10 @@ fn admit_player(
             motion: PlayerMotion::default(),
             last_seq: 0,
             last_seen: Instant::now(),
+            hp: 100,
+            is_dead: false,
+            cash: cfg.starting_cash,
+            is_admin: false,
             ac: PlayerAcState::new(proxy_sha256),
         },
     );
@@ -385,9 +453,9 @@ fn handle_packet(
     ac: &mut AntiCheatEngine,
     next_id: &mut u32,
     cfg: &ServerConfig,
-    world_hour: u8,
-    world_minute: u8,
-    weather_id: u8,
+    world_hour: &mut u8,
+    world_minute: &mut u8,
+    weather_id: &mut u8,
 ) {
     if ac.cfg.enabled && ac.is_banned(src.ip()) {
         let kick = Packet::Kick {
@@ -416,9 +484,9 @@ fn handle_packet(
                 let welcome = Packet::Welcome {
                     player_id: existing.id,
                     tick_rate: cfg.tick_rate,
-                    world_hour,
-                    world_minute,
-                    weather_id,
+                    world_hour: *world_hour,
+                    world_minute: *world_minute,
+                    weather_id: *weather_id,
                     server_name: cfg.server_name.clone(),
                 }
                 .encode();
@@ -452,9 +520,9 @@ fn handle_packet(
                     players,
                     next_id,
                     cfg,
-                    world_hour,
-                    world_minute,
-                    weather_id,
+                    *world_hour,
+                    *world_minute,
+                    *weather_id,
                 );
             }
         }
@@ -477,9 +545,9 @@ fn handle_packet(
                         players,
                         next_id,
                         cfg,
-                        world_hour,
-                        world_minute,
-                        weather_id,
+                        *world_hour,
+                        *world_minute,
+                        *weather_id,
                     );
                 }
                 Err((code, reason)) => {
@@ -532,19 +600,132 @@ fn handle_packet(
             }
         }
         Packet::ChatMessage { text, .. } => {
+            let clean = text.trim().to_string();
+            if clean.is_empty() { return; }
             if let Some(p) = players.get_mut(&src) {
                 p.last_seen = Instant::now();
-                let clean = text.trim();
-                if clean.is_empty() { return; }
+            } else {
+                return;
+            }
+
+            if clean.starts_with('/') {
+                commands::handle_command(
+                    socket,
+                    src,
+                    &clean,
+                    players,
+                    ac,
+                    cfg,
+                    world_hour,
+                    world_minute,
+                    weather_id,
+                );
+                return;
+            }
+
+            if let Some(p) = players.get(&src) {
                 let msg = Packet::ChatMessage {
                     sender_id: p.id,
                     sender_name: p.name.clone(),
-                    text: clean.to_string(),
+                    text: clean.clone(),
                 };
                 println!("[Chat] {}: {}", p.name, clean);
                 let bytes = msg.encode();
                 for addr in players.keys() {
                     let _ = socket.send_to(&bytes, addr);
+                }
+            }
+        }
+        Packet::DamageEvent { target_id, damage, .. } => {
+            if !cfg.pvp_enabled || damage == 0 || damage > cfg.max_damage_per_hit {
+                return;
+            }
+            let Some((att_id, att_name, att_pos, att_dead)) = players
+                .get(&src)
+                .map(|p| (p.id, p.name.clone(), (p.motion.x, p.motion.y, p.motion.z), p.is_dead))
+            else {
+                return;
+            };
+            if att_dead || att_id == target_id {
+                return;
+            }
+
+            let target_info = players
+                .iter()
+                .find(|(_, p)| p.id == target_id)
+                .map(|(a, p)| (*a, p.name.clone(), (p.motion.x, p.motion.y, p.motion.z), p.is_dead));
+            let Some((t_addr, t_name, t_pos, t_dead)) = target_info else {
+                return;
+            };
+            if t_dead {
+                return;
+            }
+
+            // Anti-Cheat de combate: bloqueia kill-all fora de alcance (> max_combat_range_m)
+            let dx = t_pos.0 - att_pos.0;
+            let dy = t_pos.1 - att_pos.1;
+            let dz = t_pos.2 - att_pos.2;
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if dist > cfg.max_combat_range_m {
+                println!(
+                    "[SixM-AC] Dano rejeitado de {} para {} (distancia {:.1}m > {:.1}m)",
+                    att_name, t_name, dist, cfg.max_combat_range_m
+                );
+                return;
+            }
+
+            let (new_hp, died) = if let Some(tp) = players.get_mut(&t_addr) {
+                tp.hp = tp.hp.saturating_sub(damage);
+                tp.motion.health = tp.hp;
+                if tp.hp == 0 {
+                    tp.is_dead = true;
+                    tp.motion.flags |= FLAG_DEAD;
+                }
+                (tp.hp, tp.is_dead)
+            } else {
+                return;
+            };
+
+            let upd = Packet::HealthUpdate {
+                player_id: target_id,
+                new_health: new_hp,
+                attacker_id: att_id,
+                is_dead: died,
+            }
+            .encode();
+            for addr in players.keys() {
+                let _ = socket.send_to(&upd, addr);
+            }
+
+            if died {
+                let feed = Packet::ChatMessage {
+                    sender_id: 0,
+                    sender_name: "Combate".into(),
+                    text: format!("{} eliminou {}!", att_name, t_name),
+                }
+                .encode();
+                for addr in players.keys() {
+                    let _ = socket.send_to(&feed, addr);
+                }
+            }
+        }
+        Packet::RespawnRequest => {
+            if let Some(p) = players.get_mut(&src) {
+                p.last_seen = Instant::now();
+                p.hp = 100;
+                p.is_dead = false;
+                p.motion.health = 100;
+                p.motion.flags &= !FLAG_DEAD;
+                let pid = p.id;
+                let upd = Packet::HealthUpdate {
+                    player_id: pid,
+                    new_health: 100,
+                    attacker_id: 0,
+                    is_dead: false,
+                }
+                .encode();
+                for addr in players.keys() {
+                    let _ = socket.send_to(&upd, addr);
                 }
             }
         }

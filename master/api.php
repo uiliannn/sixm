@@ -315,6 +315,35 @@ switch ($action) {
         sixmJson(['ok' => true, 'message' => 'Servidor removido.']);
         break;
 
+    case 'client_manifest':
+        $dlDir = __DIR__ . '/downloads';
+        $latestVer = '0.0.0';
+        $latestFile = null;
+        if (is_dir($dlDir)) {
+            foreach (glob($dlDir . '/SixM-Client-v*.zip') ?: [] as $fp) {
+                $bn = basename($fp);
+                if (preg_match('/^SixM-Client-v(\d+\.\d+\.\d+)\.zip$/', $bn, $m)) {
+                    if (version_compare($m[1], $latestVer, '>')) {
+                        $latestVer = $m[1];
+                        $latestFile = $fp;
+                    }
+                }
+            }
+        }
+        if ($latestFile === null) {
+            sixmError('Nenhum pacote SixM Client publicado ainda.', 404);
+        }
+        $bn = basename($latestFile);
+        sixmJson([
+            'ok' => true,
+            'version' => $latestVer,
+            'filename' => $bn,
+            'url' => 'https://sixm.uilian.cloud/downloads/' . $bn,
+            'size' => filesize($latestFile),
+            'sha256' => hash_file('sha256', $latestFile),
+        ]);
+        break;
+
     default:
-        sixmError('Acao invalida. Use: servers, server, register, login, me, logout, register_server, heartbeat, delete_server', 400);
+        sixmError('Acao invalida. Use: servers, server, client_manifest, register, login, me, logout, register_server, heartbeat, delete_server', 400);
 }

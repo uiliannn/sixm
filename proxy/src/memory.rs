@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use sixm_client::SixMRemotePlayer;
-use sixm_protocol::{PlayerMotion, FLAG_IN_VEHICLE};
+use sixm_protocol::{PlayerMotion, FLAG_DEAD, FLAG_IN_VEHICLE, FLAG_SPRINTING};
 
 const MEM_COMMIT: u32 = 0x1000;
 const PAGE_NOACCESS: u32 = 0x01;
@@ -486,8 +486,8 @@ impl GameBridge {
 
             let ped_model_hash = self.read_entity_model_hash(ped_ptr);
 
-            // Detecta se o jogador local esta dirigindo um veiculo
-            let (flags, veh_model_hash) = if self.profile.current_vehicle != 0 {
+            // Detecta se o jogador local esta dirigindo, correndo ou morto (M6 + M8)
+            let (mut flags, veh_model_hash) = if self.profile.current_vehicle != 0 {
                 let veh_ptr = self
                     .title_base
                     .checked_add(self.profile.current_vehicle)
@@ -496,11 +496,17 @@ impl GameBridge {
                 if veh_ptr > 0x10000 {
                     (FLAG_IN_VEHICLE, self.read_entity_model_hash(veh_ptr))
                 } else {
-                    (0, 0)
+                    (0u16, 0u64)
                 }
             } else {
-                (0, 0)
+                (0u16, 0u64)
             };
+            if (flags & FLAG_IN_VEHICLE) == 0 && vx.hypot(vy) > 4.5 {
+                flags |= FLAG_SPRINTING;
+            }
+            if health == 0 {
+                flags |= FLAG_DEAD;
+            }
 
             Some(PlayerMotion {
                 x: pos[0],

@@ -5,11 +5,15 @@ pub mod crypto;
 pub use crypto::{compute_challenge_proof, sha256, sha256_hex};
 
 pub const MAGIC: [u8; 4] = *b"SXM1";
-pub const PROTOCOL_VERSION: u8 = 3;
+pub const PROTOCOL_VERSION: u8 = 4;
 pub const MAX_PACKET_SIZE: usize = 1400;
 
-// PlayerMotion flags
+// PlayerMotion flags (M6 + M8 posturas)
 pub const FLAG_IN_VEHICLE: u16 = 1 << 0;
+pub const FLAG_SPRINTING: u16 = 1 << 1;
+pub const FLAG_AIMING: u16 = 1 << 2;
+pub const FLAG_SHOOTING: u16 = 1 << 3;
+pub const FLAG_DEAD: u16 = 1 << 4;
 
 // Anti-Cheat module integrity flags reported by client proxy
 pub const AC_FLAG_SUSPICIOUS_DLL: u32 = 1 << 0;
@@ -41,6 +45,9 @@ pub enum PacketType {
     Challenge = 0x0B,
     ChallengeResponse = 0x0C,
     Kick = 0x0D,
+    DamageEvent = 0x0E,
+    HealthUpdate = 0x0F,
+    RespawnRequest = 0x10,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -135,6 +142,18 @@ pub enum Packet {
         code: u16,
         reason: String,
     },
+    DamageEvent {
+        target_id: u32,
+        damage: u16,
+        weapon_hash: u32,
+    },
+    HealthUpdate {
+        player_id: u32,
+        new_health: u16,
+        attacker_id: u32,
+        is_dead: bool,
+    },
+    RespawnRequest,
 }
 
 fn write_str(buf: &mut Vec<u8>, s: &str, max_len: usize) {
@@ -308,6 +327,22 @@ impl Packet {
                 write_u16(&mut buf, *code);
                 write_str(&mut buf, reason, 160);
             }
+            Packet::DamageEvent { target_id, damage, weapon_hash } => {
+                buf.push(PacketType::DamageEvent as u8);
+                write_u32(&mut buf, *target_id);
+                write_u16(&mut buf, *damage);
+                write_u32(&mut buf, *weapon_hash);
+            }
+            Packet::HealthUpdate { player_id, new_health, attacker_id, is_dead } => {
+                buf.push(PacketType::HealthUpdate as u8);
+                write_u32(&mut buf, *player_id);
+                write_u16(&mut buf, *new_health);
+                write_u32(&mut buf, *attacker_id);
+                buf.push(if *is_dead { 1 } else { 0 });
+            }
+            Packet::RespawnRequest => {
+                buf.push(PacketType::RespawnRequest as u8);
+            }
         }
         buf
     }
@@ -391,6 +426,18 @@ impl Packet {
                 code: read_u16(data, &mut pos)?,
                 reason: read_str(data, &mut pos)?,
             }),
+            0x0E => Some(Packet::DamageEvent {
+                target_id: read_u32(data, &mut pos)?,
+                damage: read_u16(data, &mut pos)?,
+                weapon_hash: read_u32(data, &mut pos)?,
+            }),
+            0x0F => Some(Packet::HealthUpdate {
+                player_id: read_u32(data, &mut pos)?,
+                new_health: read_u16(data, &mut pos)?,
+                attacker_id: read_u32(data, &mut pos)?,
+                is_dead: read_u8(data, &mut pos)? != 0,
+            }),
+            0x10 => Some(Packet::RespawnRequest),
             _ => None,
         }
     }
@@ -429,6 +476,9 @@ mod tests {
                 module_flags: 0,
             },
             Packet::Kick { code: KICK_INVALID_PROXY, reason: "Proxy DLL modificado".into() },
+            Packet::DamageEvent { target_id: 2, damage: 35, weapon_hash: 0x1B06D571 },
+            Packet::HealthUpdate { player_id: 2, new_health: 65, attacker_id: 1, is_dead: false },
+            Packet::RespawnRequest,
         ];
 
         for pkt in cases {

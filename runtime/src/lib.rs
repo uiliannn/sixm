@@ -65,11 +65,25 @@ impl InterpPlayer {
     }
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct SixMHealthEvent {
+    pub player_id: u32,
+    pub new_health: u16,
+    pub is_dead: u8,
+    pub _pad: u8,
+    pub attacker_id: u32,
+}
+
 struct SharedState {
     local_motion: PlayerMotion,
+    player_names: HashMap<u32, String>,
     remotes: HashMap<u32, InterpPlayer>,
     outgoing_chat: VecDeque<String>,
     incoming_chat: VecDeque<(u32, String, String)>,
+    outgoing_damage: VecDeque<(u32, u16, u32)>,
+    pending_respawn: bool,
+    incoming_health: VecDeque<SixMHealthEvent>,
     world_hour: u8,
     world_minute: u8,
     weather_id: u8,
@@ -115,9 +129,13 @@ impl SixMClient {
         let rtt_ms = Arc::new(AtomicU32::new(0));
         let state = Arc::new(Mutex::new(SharedState {
             local_motion: PlayerMotion::default(),
+            player_names: HashMap::new(),
             remotes: HashMap::new(),
             outgoing_chat: VecDeque::new(),
             incoming_chat: VecDeque::new(),
+            outgoing_damage: VecDeque::new(),
+            pending_respawn: false,
+            incoming_health: VecDeque::new(),
             world_hour: 12,
             world_minute: 0,
             weather_id: 0,
@@ -173,6 +191,22 @@ impl SixMClient {
 
     pub fn poll_chat(&self) -> Option<(u32, String, String)> {
         self.state.lock().ok()?.incoming_chat.pop_front()
+    }
+
+    pub fn send_damage(&self, target_id: u32, damage: u16, weapon_hash: u32) {
+        if let Ok(mut st) = self.state.lock() {
+            st.outgoing_damage.push_back((target_id, damage, weapon_hash));
+        }
+    }
+
+    pub fn request_respawn(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.pending_respawn = true;
+        }
+    }
+
+    pub fn poll_health_event(&self) -> Option<SixMHealthEvent> {
+        self.state.lock().ok()?.incoming_health.pop_front()
     }
 
     pub fn world_state(&self) -> (u8, u8, u8) {
@@ -300,16 +334,15 @@ fn net_loop(
                             }
                             Packet::PlayerJoin { player_id, player_name } => {
                                 if let Ok(mut st) = state.lock() {
-                                    st.remotes.entry(player_id).and_modify(|r| r.name = player_name.clone()).or_insert_with(|| InterpPlayer {
-                                        name: player_name,
-                                        prev: PlayerMotion::default(),
-                                        curr: PlayerMotion::default(),
-                                        last_snap: Instant::now(),
-                                    });
+                                    st.player_names.insert(player_id, player_name.clone());
+                                    if let Some(r) = st.remotes.get_mut(&player_id) {
+                                        r.name = player_name;
+                                    }
                                 }
                             }
                             Packet::PlayerLeave { player_id } => {
                                 if let Ok(mut st) = state.lock() {
+                                    st.player_names.remove(&player_id);
                                     st.remotes.remove(&player_id);
                                 }
                             }
@@ -318,20 +351,46 @@ fn net_loop(
                                     st.world_hour = world_hour;
                                     st.world_minute = world_minute;
                                     st.weather_id = weather_id;
+                                    let visible: std::collections::HashSet<u32> =
+                                        players.iter().map(|p| p.player_id).collect();
+                                    st.remotes.retain(|id, _| visible.contains(id));
                                     for p in players {
+                                        let known_name = st
+                                            .player_names
+                                            .get(&p.player_id)
+                                            .cloned()
+                                            .unwrap_or_else(|| format!("Player{}", p.player_id));
                                         st.remotes
                                             .entry(p.player_id)
                                             .and_modify(|r| {
+                                                r.name = known_name.clone();
                                                 r.prev = r.sample();
                                                 r.curr = p.motion;
                                                 r.last_snap = Instant::now();
                                             })
                                             .or_insert_with(|| InterpPlayer {
-                                                name: format!("Player{}", p.player_id),
+                                                name: known_name,
                                                 prev: p.motion,
                                                 curr: p.motion,
                                                 last_snap: Instant::now(),
                                             });
+                                    }
+                                }
+                            }
+                            Packet::HealthUpdate { player_id, new_health, attacker_id, is_dead } => {
+                                if let Ok(mut st) = state.lock() {
+                                    if st.incoming_health.len() >= 64 {
+                                        st.incoming_health.pop_front();
+                                    }
+                                    st.incoming_health.push_back(SixMHealthEvent {
+                                        player_id,
+                                        new_health,
+                                        is_dead: if is_dead { 1 } else { 0 },
+                                        _pad: 0,
+                                        attacker_id,
+                                    });
+                                    if let Some(r) = st.remotes.get_mut(&player_id) {
+                                        r.curr.health = new_health;
                                     }
                                 }
                             }
@@ -367,16 +426,27 @@ fn net_loop(
             if last_state_send.elapsed() >= Duration::from_millis(50) {
                 last_state_send = Instant::now();
                 seq = seq.wrapping_add(1);
-                let (motion, chats) = if let Ok(mut st) = state.lock() {
+                let (motion, chats, damages, do_respawn) = if let Ok(mut st) = state.lock() {
                     let m = st.local_motion;
                     let c: Vec<String> = st.outgoing_chat.drain(..).collect();
-                    (m, c)
+                    let d: Vec<(u32, u16, u32)> = st.outgoing_damage.drain(..).collect();
+                    let r = st.pending_respawn;
+                    st.pending_respawn = false;
+                    (m, c, d, r)
                 } else {
-                    (PlayerMotion::default(), Vec::new())
+                    (PlayerMotion::default(), Vec::new(), Vec::new(), false)
                 };
 
                 let pkt = Packet::PlayerState { seq, motion }.encode();
                 let _ = socket.send(&pkt);
+
+                for (target_id, damage, weapon_hash) in damages {
+                    let dmg_pkt = Packet::DamageEvent { target_id, damage, weapon_hash }.encode();
+                    let _ = socket.send(&dmg_pkt);
+                }
+                if do_respawn {
+                    let _ = socket.send(&Packet::RespawnRequest.encode());
+                }
 
                 for text in chats {
                     let chat_pkt = Packet::ChatMessage {
@@ -620,4 +690,36 @@ pub unsafe extern "C" fn sixm_get_world_state(hour: *mut u8, minute: *mut u8, we
             if !weather.is_null() { *weather = w; }
         }
     }
+}
+
+#[no_mangle]
+pub extern "C" fn sixm_send_damage(target_id: u32, damage: u16, weapon_hash: u32) {
+    if let Ok(slot) = global_slot().lock() {
+        if let Some(c) = slot.as_ref() {
+            c.send_damage(target_id, damage, weapon_hash);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sixm_request_respawn() {
+    if let Ok(slot) = global_slot().lock() {
+        if let Some(c) = slot.as_ref() {
+            c.request_respawn();
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sixm_poll_health_event(out_evt: *mut SixMHealthEvent) -> i32 {
+    if out_evt.is_null() { return 0; }
+    if let Ok(slot) = global_slot().lock() {
+        if let Some(c) = slot.as_ref() {
+            if let Some(ev) = c.poll_health_event() {
+                *out_evt = ev;
+                return 1;
+            }
+        }
+    }
+    0
 }

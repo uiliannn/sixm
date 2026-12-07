@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sixm_protocol::FLAG_IN_VEHICLE;
+use sixm_protocol::{FLAG_DEAD, FLAG_IN_VEHICLE, FLAG_SPRINTING};
 
 use crate::memory::CameraFrame;
 
@@ -393,9 +393,17 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
                             .ok()
                             .and_then(|c| c.to_str().ok())
                             .unwrap_or("Jogador");
-                        let veh_tag = if (rp.flags & FLAG_IN_VEHICLE) != 0 { " [Carro]" } else { "" };
-                        let tag = format!("{} #{}{}  •  {:.0}m", name, rp.player_id, veh_tag, dist);
-                        let tag_w = ((tag.chars().count() as i32) * 8 + 26).clamp(110, 300);
+                        let state_tag = if (rp.flags & FLAG_DEAD) != 0 {
+                            " [Morto]"
+                        } else if (rp.flags & FLAG_IN_VEHICLE) != 0 {
+                            " [Carro]"
+                        } else if (rp.flags & FLAG_SPRINTING) != 0 {
+                            " [Correndo]"
+                        } else {
+                            ""
+                        };
+                        let tag = format!("{} #{}{}  •  {:.0}m", name, rp.player_id, state_tag, dist);
+                        let tag_w = ((tag.chars().count() as i32) * 8 + 26).clamp(110, 320);
                         let tag_h = 30;
                         let tx = (sx as i32) - tag_w / 2;
                         let ty = (sy as i32) - tag_h - 6;
@@ -526,10 +534,18 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
                 let dy = rp.y - shared.local_pos[1];
                 let dz = rp.z - shared.local_pos[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                let veh_badge = if (rp.flags & FLAG_IN_VEHICLE) != 0 { " [Carro]" } else { "" };
+                let state_badge = if (rp.flags & FLAG_DEAD) != 0 {
+                    " [Morto]"
+                } else if (rp.flags & FLAG_IN_VEHICLE) != 0 {
+                    " [Carro]"
+                } else if (rp.flags & FLAG_SPRINTING) != 0 {
+                    " [Correndo]"
+                } else {
+                    ""
+                };
                 let row = format!(
                     "#{}  {:<14}{}  {:.0}m  ({:.0}, {:.0}, {:.0})   HP: {}",
-                    rp.player_id, name, veh_badge, dist, rp.x, rp.y, rp.z, rp.health
+                    rp.player_id, name, state_badge, dist, rp.x, rp.y, rp.z, rp.health
                 );
                 draw_text_line(mem_dc, &row, tbl_x + 16, ry, tbl_x + tbl_w - 16, ry + row_h, rgb(235, 240, 255));
                 ry += row_h;
