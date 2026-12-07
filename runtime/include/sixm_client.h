@@ -22,9 +22,11 @@ typedef struct SixMChatEvent {
 
 /* Inicializa o runtime lendo sixm-session.json (retorna 0 em sucesso) */
 int32_t sixm_init(const char* session_json_path);
+int32_t sixm_init_with_integrity(const char* session_json_path, const char* proxy_sha256, uint32_t module_flags);
 void    sixm_shutdown(void);
 
 int32_t  sixm_is_connected(void);
+int32_t  sixm_get_kick_reason(uint16_t* out_code, char* out_buf, uint32_t buf_len);
 uint32_t sixm_get_local_player_id(void);
 uint32_t sixm_get_rtt_ms(void);
 

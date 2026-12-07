@@ -1,4 +1,7 @@
-//! SixM Dedicated Server Core Engine (UDP 20 Hz, zero external deps)
+//! SixM Dedicated Server Core Engine (UDP 20 Hz, Anti-Cheat v1, zero external deps)
+
+pub mod anticheat;
+pub use anticheat::{AntiCheatConfig, AntiCheatEngine, PlayerAcState};
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -7,7 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sixm_protocol::{Packet, PlayerMotion, RemotePlayerSnapshot, MAX_PACKET_SIZE};
+use sixm_protocol::{
+    Packet, PlayerMotion, RemotePlayerSnapshot, KICK_TEMP_BANNED, MAX_PACKET_SIZE,
+};
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -22,6 +27,7 @@ pub struct ServerConfig {
     pub server_key: String,
     pub public_udp: String,
     pub manifest_url: String,
+    pub anticheat: AntiCheatConfig,
 }
 
 impl Default for ServerConfig {
@@ -38,6 +44,7 @@ impl Default for ServerConfig {
             server_key: String::new(),
             public_udp: String::new(),
             manifest_url: String::new(),
+            anticheat: AntiCheatConfig::default(),
         }
     }
 }
@@ -59,6 +66,18 @@ master_url = https://sixm.uilian.cloud/api.php?action=heartbeat
 server_key =
 public_udp =
 manifest_url =
+
+# Anti-Cheat v1 (autoridade do servidor)
+anticheat_enabled = true
+# Lista separada por virgula dos SHA-256 oficiais do dxgi.dll limpo (vazio = modo aberto/dev)
+allowed_proxy_sha256 =
+require_clean_modules = true
+max_speed_mps = 120.0
+max_teleport_dist = 80.0
+max_health = 200
+max_violations = 5
+max_packets_per_sec = 60
+ban_seconds = 300
 ";
             let _ = std::fs::write(path, template);
             return cfg;
@@ -83,6 +102,21 @@ manifest_url =
                         "server_key" => cfg.server_key = v.into(),
                         "public_udp" => cfg.public_udp = v.into(),
                         "manifest_url" => cfg.manifest_url = v.into(),
+                        "anticheat_enabled" => cfg.anticheat.enabled = v.eq_ignore_ascii_case("true") || v == "1",
+                        "allowed_proxy_sha256" => {
+                            cfg.anticheat.allowed_proxy_sha256 = v
+                                .split(',')
+                                .map(|s| s.trim().to_ascii_lowercase())
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                        }
+                        "require_clean_modules" => cfg.anticheat.require_clean_modules = v.eq_ignore_ascii_case("true") || v == "1",
+                        "max_speed_mps" => if let Ok(n) = v.parse::<f32>() { cfg.anticheat.max_speed_mps = n; },
+                        "max_teleport_dist" => if let Ok(n) = v.parse::<f32>() { cfg.anticheat.max_teleport_dist = n; },
+                        "max_health" => if let Ok(n) = v.parse::<u16>() { cfg.anticheat.max_health = n; },
+                        "max_violations" => if let Ok(n) = v.parse::<u32>() { cfg.anticheat.max_violations = n.max(1); },
+                        "max_packets_per_sec" => if let Ok(n) = v.parse::<u32>() { cfg.anticheat.max_packets_per_sec = n; },
+                        "ban_seconds" => if let Ok(n) = v.parse::<u64>() { cfg.anticheat.ban_seconds = n; },
                         _ => {}
                     }
                 }
@@ -99,6 +133,7 @@ struct ConnectedPlayer {
     motion: PlayerMotion,
     last_seq: u32,
     last_seen: Instant,
+    ac: PlayerAcState,
 }
 
 pub struct RunningServer {
@@ -158,6 +193,7 @@ fn server_loop(
     stop: Arc<AtomicBool>,
 ) {
     let mut players: HashMap<SocketAddr, ConnectedPlayer> = HashMap::new();
+    let mut ac = AntiCheatEngine::new(cfg.anticheat.clone());
     let mut next_id: u32 = 1;
     let mut tick: u32 = 0;
     let mut world_hour = cfg.start_hour;
@@ -181,6 +217,7 @@ fn server_loop(
                             src,
                             pkt,
                             &mut players,
+                            &mut ac,
                             &mut next_id,
                             &cfg,
                             world_hour,
@@ -199,6 +236,9 @@ fn server_loop(
         if last_tick.elapsed() >= tick_dur {
             last_tick = Instant::now();
             tick = tick.wrapping_add(1);
+            if tick % 100 == 0 {
+                ac.cleanup_expired();
+            }
 
             // Avanca relogio do mundo: +1 minuto in-game a cada 2 segundos reais
             if last_clock.elapsed() >= Duration::from_secs(2) {
@@ -263,10 +303,12 @@ fn server_loop(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_packet(
+fn admit_player(
     socket: &UdpSocket,
     src: SocketAddr,
-    pkt: Packet,
+    player_name: String,
+    host_name: String,
+    proxy_sha256: String,
     players: &mut HashMap<SocketAddr, ConnectedPlayer>,
     next_id: &mut u32,
     cfg: &ServerConfig,
@@ -274,8 +316,101 @@ fn handle_packet(
     world_minute: u8,
     weather_id: u8,
 ) {
+    if players.len() >= cfg.max_players {
+        return;
+    }
+
+    let id = *next_id;
+    *next_id += 1;
+    let clean_name = if player_name.trim().is_empty() {
+        format!("Player{}", id)
+    } else {
+        player_name.trim().to_string()
+    };
+
+    println!(
+        "[SixM] Join: {} (id={}, host={}, addr={}, ac=OK)",
+        clean_name, id, host_name, src
+    );
+
+    let welcome = Packet::Welcome {
+        player_id: id,
+        tick_rate: cfg.tick_rate,
+        world_hour,
+        world_minute,
+        weather_id,
+        server_name: cfg.server_name.clone(),
+    }
+    .encode();
+    let _ = socket.send_to(&welcome, src);
+
+    for other in players.values() {
+        let join_existing = Packet::PlayerJoin {
+            player_id: other.id,
+            player_name: other.name.clone(),
+        }
+        .encode();
+        let _ = socket.send_to(&join_existing, src);
+    }
+
+    let join_new = Packet::PlayerJoin {
+        player_id: id,
+        player_name: clean_name.clone(),
+    }
+    .encode();
+    for other_addr in players.keys() {
+        let _ = socket.send_to(&join_new, other_addr);
+    }
+
+    players.insert(
+        src,
+        ConnectedPlayer {
+            id,
+            name: clean_name,
+            host_name,
+            motion: PlayerMotion::default(),
+            last_seq: 0,
+            last_seen: Instant::now(),
+            ac: PlayerAcState::new(proxy_sha256),
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_packet(
+    socket: &UdpSocket,
+    src: SocketAddr,
+    pkt: Packet,
+    players: &mut HashMap<SocketAddr, ConnectedPlayer>,
+    ac: &mut AntiCheatEngine,
+    next_id: &mut u32,
+    cfg: &ServerConfig,
+    world_hour: u8,
+    world_minute: u8,
+    weather_id: u8,
+) {
+    if ac.cfg.enabled && ac.is_banned(src.ip()) {
+        let kick = Packet::Kick {
+            code: KICK_TEMP_BANNED,
+            reason: "IP temporariamente banido pelo Anti-Cheat SixM".into(),
+        }
+        .encode();
+        let _ = socket.send_to(&kick, src);
+        return;
+    }
+
+    if !ac.check_rate_limit(src) {
+        return;
+    }
+
     match pkt {
-        Packet::Hello { player_name, host_name, .. } => {
+        Packet::Hello {
+            player_name,
+            host_name,
+            proxy_sha256,
+            module_flags,
+            ..
+        } => {
             if let Some(existing) = players.get_mut(&src) {
                 existing.last_seen = Instant::now();
                 let welcome = Packet::Welcome {
@@ -295,66 +430,104 @@ fn handle_packet(
                 return;
             }
 
-            let id = *next_id;
-            *next_id += 1;
-            let clean_name = if player_name.trim().is_empty() {
-                format!("Player{}", id)
-            } else {
-                player_name.trim().to_string()
-            };
-
-            println!("[SixM] Join: {} (id={}, host={}, addr={})", clean_name, id, host_name, src);
-
-            // Envia Welcome para o novo jogador
-            let welcome = Packet::Welcome {
-                player_id: id,
-                tick_rate: cfg.tick_rate,
-                world_hour,
-                world_minute,
-                weather_id,
-                server_name: cfg.server_name.clone(),
-            }
-            .encode();
-            let _ = socket.send_to(&welcome, src);
-
-            // Envia lista dos jogadores ja conectados para o novo jogador
-            for other in players.values() {
-                let join_existing = Packet::PlayerJoin {
-                    player_id: other.id,
-                    player_name: other.name.clone(),
+            if ac.cfg.enabled {
+                match ac.start_challenge(src, player_name, host_name, &proxy_sha256, module_flags) {
+                    Ok(nonce) => {
+                        let ch = Packet::Challenge { nonce }.encode();
+                        let _ = socket.send_to(&ch, src);
+                    }
+                    Err((code, reason)) => {
+                        println!("[SixM-AC] Rejeitado {} (code={}): {}", src, code, reason);
+                        let kick = Packet::Kick { code, reason }.encode();
+                        let _ = socket.send_to(&kick, src);
+                    }
                 }
-                .encode();
-                let _ = socket.send_to(&join_existing, src);
-            }
-
-            // Anuncia o novo jogador para todos os ja conectados
-            let join_new = Packet::PlayerJoin {
-                player_id: id,
-                player_name: clean_name.clone(),
-            }
-            .encode();
-            for other_addr in players.keys() {
-                let _ = socket.send_to(&join_new, other_addr);
-            }
-
-            players.insert(
-                src,
-                ConnectedPlayer {
-                    id,
-                    name: clean_name,
+            } else {
+                admit_player(
+                    socket,
+                    src,
+                    player_name,
                     host_name,
-                    motion: PlayerMotion::default(),
-                    last_seq: 0,
-                    last_seen: Instant::now(),
-                },
-            );
+                    proxy_sha256,
+                    players,
+                    next_id,
+                    cfg,
+                    world_hour,
+                    world_minute,
+                    weather_id,
+                );
+            }
+        }
+        Packet::ChallengeResponse {
+            proof,
+            proxy_sha256,
+            module_flags,
+        } => {
+            if players.contains_key(&src) {
+                return;
+            }
+            match ac.verify_challenge(src, &proof, &proxy_sha256, module_flags) {
+                Ok((player_name, host_name, clean_hash)) => {
+                    admit_player(
+                        socket,
+                        src,
+                        player_name,
+                        host_name,
+                        clean_hash,
+                        players,
+                        next_id,
+                        cfg,
+                        world_hour,
+                        world_minute,
+                        weather_id,
+                    );
+                }
+                Err((code, reason)) => {
+                    println!("[SixM-AC] Challenge falhou {} (code={}): {}", src, code, reason);
+                    let kick = Packet::Kick { code, reason }.encode();
+                    let _ = socket.send_to(&kick, src);
+                }
+            }
         }
         Packet::PlayerState { seq, motion } => {
+            let mut kick_info: Option<(u16, String)> = None;
             if let Some(p) = players.get_mut(&src) {
                 p.last_seen = Instant::now();
                 if seq >= p.last_seq || p.last_seq.wrapping_sub(seq) > 1000 {
-                    p.last_seq = seq;
-                    p.motion = motion;
+                    match ac.validate_motion(&mut p.ac, &motion) {
+                        Ok(()) => {
+                            p.last_seq = seq;
+                            p.motion = motion;
+                        }
+                        Err((code, reason, should_kick)) => {
+                            println!(
+                                "[SixM-AC] Alerta {} (id={}, strikes={}): {}",
+                                p.name, p.id, p.ac.violations, reason
+                            );
+                            if should_kick {
+                                kick_info = Some((code, reason));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some((code, reason)) = kick_info {
+                if let Some(removed) = players.remove(&src) {
+                    println!(
+                        "[SixM-AC] KICK {} (id={}, code={}): {}",
+                        removed.name, removed.id, code, reason
+                    );
+                    let kick = Packet::Kick { code, reason }.encode();
+                    let _ = socket.send_to(&kick, src);
+                    ac.ban_ip(src.ip());
+                    let leave = Packet::PlayerLeave {
+                        player_id: removed.id,
+                    }
+                    .encode();
+                    for other_addr in players.keys() {
+                        let _ = socket.send_to(&leave, other_addr);
+                    }
                 }
             }
         }

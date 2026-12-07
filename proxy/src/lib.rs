@@ -10,11 +10,14 @@ use std::ffi::{c_void, CString};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use sixm_protocol::{sha256_hex, AC_FLAG_DEBUGGER, AC_FLAG_SUSPICIOUS_DLL};
+
 type HMODULE = *mut c_void;
+type HANDLE = *mut c_void;
 type FARPROC = *const c_void;
 type HRESULT = i32;
 type BOOL = i32;
@@ -22,6 +25,23 @@ type BOOL = i32;
 const DLL_PROCESS_ATTACH: u32 = 1;
 const DLL_PROCESS_DETACH: u32 = 0;
 const E_FAIL: HRESULT = -2147467259; // 0x80004005
+const TH32CS_SNAPMODULE: u32 = 0x0000_0008;
+const TH32CS_SNAPMODULE32: u32 = 0x0000_0010;
+const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
+
+#[repr(C)]
+struct MODULEENTRY32A {
+    dwSize: u32,
+    th32ModuleID: u32,
+    th32ProcessID: u32,
+    GlblcntUsage: u32,
+    ProccntUsage: u32,
+    modBaseAddr: *mut u8,
+    modBaseSize: u32,
+    hModule: HMODULE,
+    szModule: [u8; 256],
+    szExePath: [u8; 260],
+}
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -29,9 +49,17 @@ extern "system" {
     fn LoadLibraryA(lpLibFileName: *const u8) -> HMODULE;
     fn GetProcAddress(hModule: HMODULE, lpProcName: *const u8) -> FARPROC;
     fn DisableThreadLibraryCalls(hLibModule: HMODULE) -> BOOL;
+    fn GetModuleFileNameA(hModule: HMODULE, lpFilename: *mut u8, nSize: u32) -> u32;
+    fn GetCurrentProcessId() -> u32;
+    fn IsDebuggerPresent() -> BOOL;
+    fn CreateToolhelp32Snapshot(dwFlags: u32, th32ProcessID: u32) -> HANDLE;
+    fn Module32First(hSnapshot: HANDLE, lpme: *mut MODULEENTRY32A) -> BOOL;
+    fn Module32Next(hSnapshot: HANDLE, lpme: *mut MODULEENTRY32A) -> BOOL;
+    fn CloseHandle(hObject: HANDLE) -> BOOL;
 }
 
 static REAL_DXGI: OnceLock<usize> = OnceLock::new();
+static SELF_MODULE: AtomicUsize = AtomicUsize::new(0);
 static STOP_FLAG: AtomicBool = AtomicBool::new(false);
 
 fn load_real_dxgi() -> HMODULE {
@@ -120,13 +148,89 @@ fn find_session_path() -> Option<PathBuf> {
     None
 }
 
+fn compute_self_sha256() -> String {
+    let hmod = SELF_MODULE.load(Ordering::Relaxed) as HMODULE;
+    let mut buf = [0u8; 1024];
+    let len = unsafe { GetModuleFileNameA(hmod, buf.as_mut_ptr(), (buf.len() - 1) as u32) as usize };
+    if len == 0 || len >= buf.len() {
+        return String::new();
+    }
+    let path = String::from_utf8_lossy(&buf[..len]).into_owned();
+    match std::fs::read(&path) {
+        Ok(bytes) => sha256_hex(&bytes),
+        Err(_) => String::new(),
+    }
+}
+
+const BLOCKED_MODULE_PATTERNS: &[&str] = &[
+    "vtbr-dx12",
+    "modmenu",
+    "cheatengine",
+    "vehdebug",
+    "speedhack",
+    "scripthook",
+    "trainer",
+    "x64dbg",
+    "scylla",
+    "luahook",
+];
+
+fn scan_process_integrity() -> (u32, Vec<String>) {
+    let mut flags: u32 = 0;
+    let mut hits: Vec<String> = Vec::new();
+
+    unsafe {
+        if IsDebuggerPresent() != 0 {
+            flags |= AC_FLAG_DEBUGGER;
+            hits.push("IsDebuggerPresent".into());
+        }
+
+        let snap = CreateToolhelp32Snapshot(
+            TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
+            GetCurrentProcessId(),
+        );
+        if !snap.is_null() && snap != INVALID_HANDLE_VALUE {
+            let mut me: MODULEENTRY32A = std::mem::zeroed();
+            me.dwSize = std::mem::size_of::<MODULEENTRY32A>() as u32;
+            if Module32First(snap, &mut me) != 0 {
+                loop {
+                    let end = me.szModule.iter().position(|&b| b == 0).unwrap_or(me.szModule.len());
+                    let name = String::from_utf8_lossy(&me.szModule[..end]).to_ascii_lowercase();
+                    if BLOCKED_MODULE_PATTERNS.iter().any(|pat| name.contains(pat)) {
+                        flags |= AC_FLAG_SUSPICIOUS_DLL;
+                        hits.push(name);
+                    }
+                    if Module32Next(snap, &mut me) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snap);
+        }
+    }
+
+    (flags, hits)
+}
+
 fn bootstrap_sixm() {
     let log_path = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("sixm_runtime.log")))
         .unwrap_or_else(|| PathBuf::from("sixm_runtime.log"));
 
-    log_line(&log_path, "[SixM] Clean MP dxgi.dll attached (zero cheats).");
+    let self_hash = compute_self_sha256();
+    let (module_flags, hits) = scan_process_integrity();
+
+    log_line(
+        &log_path,
+        &format!(
+            "[SixM] Clean MP dxgi.dll attached (zero cheats) sha256={} ac_flags=0x{:x}",
+            self_hash, module_flags
+        ),
+    );
+    if !hits.is_empty() {
+        log_line(&log_path, &format!("[SixM-AC] Alertas locais: {}", hits.join(", ")));
+    }
 
     let Some(session_path) = find_session_path() else {
         log_line(&log_path, "[SixM] SIXM_SESSION nao encontrado; proxy em modo passthrough.");
@@ -137,17 +241,29 @@ fn bootstrap_sixm() {
         log_line(&log_path, "[SixM] Caminho de sessao invalido.");
         return;
     };
+    let c_hash = CString::new(self_hash.as_bytes()).unwrap_or_else(|_| CString::new("").unwrap());
 
-    let rc = unsafe { sixm_client::sixm_init(c_path.as_ptr()) };
+    let rc = unsafe {
+        sixm_client::sixm_init_with_integrity(c_path.as_ptr(), c_hash.as_ptr(), module_flags)
+    };
     if rc != 0 {
         log_line(&log_path, &format!("[SixM] sixm_init falhou (rc={}) para {:?}", rc, session_path));
         return;
     }
 
-    log_line(&log_path, &format!("[SixM] Sessao iniciada via {:?}; aguardando handshake UDP...", session_path));
+    log_line(&log_path, &format!("[SixM] Sessao iniciada via {:?}; aguardando handshake Anti-Cheat UDP...", session_path));
 
     let mut logged_conn = false;
     while !STOP_FLAG.load(Ordering::Relaxed) {
+        let mut kick_code: u16 = 0;
+        let mut kick_buf = [0u8; 160];
+        if unsafe { sixm_client::sixm_get_kick_reason(&mut kick_code, kick_buf.as_mut_ptr(), kick_buf.len() as u32) } == 1 {
+            let reason = std::ffi::CStr::from_bytes_until_nul(&kick_buf)
+                .ok().and_then(|c| c.to_str().ok()).unwrap_or("Desconectado");
+            log_line(&log_path, &format!("[SixM-AC] Desconectado pelo servidor (code={}): {}", kick_code, reason));
+            break;
+        }
+
         if !logged_conn && sixm_client::sixm_is_connected() == 1 {
             logged_conn = true;
             let pid = sixm_client::sixm_get_local_player_id();
@@ -155,7 +271,7 @@ fn bootstrap_sixm() {
             let mut m = 0u8;
             let mut w = 0u8;
             unsafe { sixm_client::sixm_get_world_state(&mut h, &mut m, &mut w); }
-            log_line(&log_path, &format!("[SixM] Conectado! player_id={} world={:02}:{:02} weather={}", pid, h, m, w));
+            log_line(&log_path, &format!("[SixM] Conectado (AC verificado)! player_id={} world={:02}:{:02} weather={}", pid, h, m, w));
         }
 
         // Poll chat incoming para log (ponte de overlay ImGui entra no proximo passo)
@@ -180,6 +296,7 @@ fn bootstrap_sixm() {
 pub unsafe extern "system" fn DllMain(hinst: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
     match reason {
         DLL_PROCESS_ATTACH => {
+            SELF_MODULE.store(hinst as usize, Ordering::Relaxed);
             DisableThreadLibraryCalls(hinst);
             let _ = load_real_dxgi();
             std::thread::spawn(bootstrap_sixm);

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use sixm_protocol::{Packet, PlayerMotion, MAX_PACKET_SIZE};
+use sixm_protocol::{compute_challenge_proof, Packet, PlayerMotion, MAX_PACKET_SIZE};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -69,6 +69,7 @@ struct SharedState {
     world_hour: u8,
     world_minute: u8,
     weather_id: u8,
+    kick_info: Option<(u16, String)>,
 }
 
 pub struct SixMClient {
@@ -82,6 +83,24 @@ pub struct SixMClient {
 
 impl SixMClient {
     pub fn connect(endpoint: &str, player_name: &str, host_name: &str, game_build: &str) -> std::io::Result<Self> {
+        Self::connect_with_integrity(
+            endpoint,
+            player_name,
+            host_name,
+            game_build,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            0,
+        )
+    }
+
+    pub fn connect_with_integrity(
+        endpoint: &str,
+        player_name: &str,
+        host_name: &str,
+        game_build: &str,
+        proxy_sha256: &str,
+        module_flags: u32,
+    ) -> std::io::Result<Self> {
         let socket = UdpSocket::bind("0.0.0.0:0")?;
         socket.connect(endpoint)?;
         socket.set_nonblocking(true)?;
@@ -98,6 +117,7 @@ impl SixMClient {
             world_hour: 12,
             world_minute: 0,
             weather_id: 0,
+            kick_info: None,
         }));
 
         let c_conn = Arc::clone(&connected);
@@ -109,9 +129,13 @@ impl SixMClient {
         let p_name = player_name.to_string();
         let h_name = host_name.to_string();
         let g_build = game_build.to_string();
+        let p_hash = proxy_sha256.trim().to_ascii_lowercase();
 
         let handle = std::thread::spawn(move || {
-            net_loop(socket, p_name, h_name, g_build, c_conn, c_stop, c_id, c_rtt, c_state);
+            net_loop(
+                socket, p_name, h_name, g_build, p_hash, module_flags,
+                c_conn, c_stop, c_id, c_rtt, c_state,
+            );
         });
 
         Ok(Self {
@@ -127,6 +151,9 @@ impl SixMClient {
     pub fn is_connected(&self) -> bool { self.connected.load(Ordering::Relaxed) }
     pub fn local_player_id(&self) -> u32 { self.local_id.load(Ordering::Relaxed) }
     pub fn rtt_ms(&self) -> u32 { self.rtt_ms.load(Ordering::Relaxed) }
+    pub fn kick_info(&self) -> Option<(u16, String)> {
+        self.state.lock().ok()?.kick_info.clone()
+    }
 
     pub fn set_local_motion(&self, motion: PlayerMotion) {
         if let Ok(mut st) = self.state.lock() {
@@ -201,6 +228,8 @@ fn net_loop(
     player_name: String,
     host_name: String,
     game_build: String,
+    proxy_sha256: String,
+    module_flags: u32,
     connected: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     local_id: Arc<AtomicU32>,
@@ -209,8 +238,10 @@ fn net_loop(
 ) {
     let hello_bytes = Packet::Hello {
         player_name: player_name.clone(),
-        host_name,
+        host_name: host_name.clone(),
         game_build,
+        proxy_sha256: proxy_sha256.clone(),
+        module_flags,
     }
     .encode();
 
@@ -220,6 +251,7 @@ fn net_loop(
     let mut last_ping = Instant::now();
     let mut seq: u32 = 0;
     let mut buf = [0u8; MAX_PACKET_SIZE];
+    let mut was_kicked = false;
 
     while !stop.load(Ordering::Relaxed) {
         // 1. Drain incoming packets
@@ -228,6 +260,29 @@ fn net_loop(
                 Ok(n) => {
                     if let Some(pkt) = Packet::decode(&buf[..n]) {
                         match pkt {
+                            Packet::Challenge { nonce } => {
+                                let proof = compute_challenge_proof(
+                                    &nonce,
+                                    &proxy_sha256,
+                                    &host_name,
+                                    module_flags,
+                                );
+                                let resp = Packet::ChallengeResponse {
+                                    proof,
+                                    proxy_sha256: proxy_sha256.clone(),
+                                    module_flags,
+                                }
+                                .encode();
+                                let _ = socket.send(&resp);
+                            }
+                            Packet::Kick { code, reason } => {
+                                connected.store(false, Ordering::Relaxed);
+                                was_kicked = true;
+                                if let Ok(mut st) = state.lock() {
+                                    st.kick_info = Some((code, reason));
+                                }
+                                stop.store(true, Ordering::Relaxed);
+                            }
                             Packet::Welcome { player_id, world_hour, world_minute, weather_id, .. } => {
                                 local_id.store(player_id, Ordering::Relaxed);
                                 connected.store(true, Ordering::Relaxed);
@@ -339,7 +394,9 @@ fn net_loop(
         std::thread::sleep(Duration::from_millis(2));
     }
 
-    let _ = socket.send(&Packet::Disconnect.encode());
+    if !was_kicked {
+        let _ = socket.send(&Packet::Disconnect.encode());
+    }
 }
 
 fn copy_cstr(s: &str, out: &mut [u8]) {
@@ -381,6 +438,15 @@ fn global_slot() -> &'static Mutex<Option<SixMClient>> {
 
 #[no_mangle]
 pub unsafe extern "C" fn sixm_init(session_json_path: *const c_char) -> i32 {
+    sixm_init_with_integrity(session_json_path, std::ptr::null(), 0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sixm_init_with_integrity(
+    session_json_path: *const c_char,
+    proxy_sha256: *const c_char,
+    module_flags: u32,
+) -> i32 {
     if session_json_path.is_null() { return -1; }
     let Ok(path_str) = CStr::from_ptr(session_json_path).to_str() else { return -2; };
     let Ok(raw) = std::fs::read_to_string(path_str) else { return -3; };
@@ -391,8 +457,13 @@ pub unsafe extern "C" fn sixm_init(session_json_path: *const c_char) -> i32 {
     };
     let player_name = extract_json_str(&raw, "player_name").unwrap_or_else(|| "JogadorSixM".into());
     let host_display = extract_json_str(&raw, "host_display").unwrap_or_else(|| "unknown-fork".into());
+    let hash_str = if !proxy_sha256.is_null() {
+        CStr::from_ptr(proxy_sha256).to_str().unwrap_or("")
+    } else {
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    };
 
-    match SixMClient::connect(&endpoint, &player_name, &host_display, "1.0.2.1") {
+    match SixMClient::connect_with_integrity(&endpoint, &player_name, &host_display, "1.0.2.1", hash_str, module_flags) {
         Ok(client) => {
             if let Ok(mut slot) = global_slot().lock() {
                 *slot = Some(client);
@@ -403,6 +474,23 @@ pub unsafe extern "C" fn sixm_init(session_json_path: *const c_char) -> i32 {
         }
         Err(_) => -6,
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sixm_get_kick_reason(out_code: *mut u16, out_buf: *mut u8, buf_len: u32) -> i32 {
+    if let Ok(slot) = global_slot().lock() {
+        if let Some(c) = slot.as_ref() {
+            if let Some((code, reason)) = c.kick_info() {
+                if !out_code.is_null() { *out_code = code; }
+                if !out_buf.is_null() && buf_len > 0 {
+                    let slice = std::slice::from_raw_parts_mut(out_buf, buf_len as usize);
+                    copy_cstr(&reason, slice);
+                }
+                return 1;
+            }
+        }
+    }
+    0
 }
 
 #[no_mangle]

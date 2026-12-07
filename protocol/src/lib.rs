@@ -1,9 +1,26 @@
 //! SixM Binary UDP Wire Protocol (v1)
 //! Zero-dependency, little-endian, fork-agnostic multiplayer protocol.
 
+pub mod crypto;
+pub use crypto::{compute_challenge_proof, sha256, sha256_hex};
+
 pub const MAGIC: [u8; 4] = *b"SXM1";
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 pub const MAX_PACKET_SIZE: usize = 1400;
+
+// Anti-Cheat module integrity flags reported by client proxy
+pub const AC_FLAG_SUSPICIOUS_DLL: u32 = 1 << 0;
+pub const AC_FLAG_DEBUGGER: u32 = 1 << 1;
+pub const AC_FLAG_MOD_FILE_PRESENT: u32 = 1 << 2;
+
+// Structured Anti-Cheat Kick codes
+pub const KICK_INVALID_PROXY: u16 = 1001;
+pub const KICK_CHEAT_MODULE: u16 = 1002;
+pub const KICK_SPEED_TELEPORT: u16 = 1003;
+pub const KICK_INVALID_HEALTH: u16 = 1004;
+pub const KICK_PACKET_FLOOD: u16 = 1005;
+pub const KICK_CHALLENGE_FAILED: u16 = 1006;
+pub const KICK_TEMP_BANNED: u16 = 1007;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -18,6 +35,9 @@ pub enum PacketType {
     Ping = 0x08,
     Pong = 0x09,
     Disconnect = 0x0A,
+    Challenge = 0x0B,
+    ChallengeResponse = 0x0C,
+    Kick = 0x0D,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,6 +75,8 @@ pub enum Packet {
         player_name: String,
         host_name: String,
         game_build: String,
+        proxy_sha256: String,
+        module_flags: u32,
     },
     Welcome {
         player_id: u32,
@@ -94,6 +116,18 @@ pub enum Packet {
         timestamp_ms: u64,
     },
     Disconnect,
+    Challenge {
+        nonce: [u8; 16],
+    },
+    ChallengeResponse {
+        proof: [u8; 32],
+        proxy_sha256: String,
+        module_flags: u32,
+    },
+    Kick {
+        code: u16,
+        reason: String,
+    },
 }
 
 fn write_str(buf: &mut Vec<u8>, s: &str, max_len: usize) {
@@ -187,11 +221,13 @@ impl Packet {
         buf.push(PROTOCOL_VERSION);
 
         match self {
-            Packet::Hello { player_name, host_name, game_build } => {
+            Packet::Hello { player_name, host_name, game_build, proxy_sha256, module_flags } => {
                 buf.push(PacketType::Hello as u8);
                 write_str(&mut buf, player_name, 32);
                 write_str(&mut buf, host_name, 64);
                 write_str(&mut buf, game_build, 64);
+                write_str(&mut buf, proxy_sha256, 64);
+                write_u32(&mut buf, *module_flags);
             }
             Packet::Welcome { player_id, tick_rate, world_hour, world_minute, weather_id, server_name } => {
                 buf.push(PacketType::Welcome as u8);
@@ -246,6 +282,21 @@ impl Packet {
             Packet::Disconnect => {
                 buf.push(PacketType::Disconnect as u8);
             }
+            Packet::Challenge { nonce } => {
+                buf.push(PacketType::Challenge as u8);
+                buf.extend_from_slice(nonce);
+            }
+            Packet::ChallengeResponse { proof, proxy_sha256, module_flags } => {
+                buf.push(PacketType::ChallengeResponse as u8);
+                buf.extend_from_slice(proof);
+                write_str(&mut buf, proxy_sha256, 64);
+                write_u32(&mut buf, *module_flags);
+            }
+            Packet::Kick { code, reason } => {
+                buf.push(PacketType::Kick as u8);
+                write_u16(&mut buf, *code);
+                write_str(&mut buf, reason, 160);
+            }
         }
         buf
     }
@@ -262,6 +313,8 @@ impl Packet {
                 player_name: read_str(data, &mut pos)?,
                 host_name: read_str(data, &mut pos)?,
                 game_build: read_str(data, &mut pos)?,
+                proxy_sha256: read_str(data, &mut pos)?,
+                module_flags: read_u32(data, &mut pos)?,
             }),
             0x02 => Some(Packet::Welcome {
                 player_id: read_u32(data, &mut pos)?,
@@ -306,6 +359,27 @@ impl Packet {
             0x08 => Some(Packet::Ping { timestamp_ms: read_u64(data, &mut pos)? }),
             0x09 => Some(Packet::Pong { timestamp_ms: read_u64(data, &mut pos)? }),
             0x0A => Some(Packet::Disconnect),
+            0x0B => {
+                if pos + 16 > data.len() { return None; }
+                let mut nonce = [0u8; 16];
+                nonce.copy_from_slice(&data[pos..pos + 16]);
+                Some(Packet::Challenge { nonce })
+            }
+            0x0C => {
+                if pos + 32 > data.len() { return None; }
+                let mut proof = [0u8; 32];
+                proof.copy_from_slice(&data[pos..pos + 32]);
+                pos += 32;
+                Some(Packet::ChallengeResponse {
+                    proof,
+                    proxy_sha256: read_str(data, &mut pos)?,
+                    module_flags: read_u32(data, &mut pos)?,
+                })
+            }
+            0x0D => Some(Packet::Kick {
+                code: read_u16(data, &mut pos)?,
+                reason: read_str(data, &mut pos)?,
+            }),
             _ => None,
         }
     }
@@ -318,7 +392,13 @@ mod tests {
     #[test]
     fn roundtrip_all_packets() {
         let cases = vec![
-            Packet::Hello { player_name: "Uilian".into(), host_name: "vtbr 0.3.0".into(), game_build: "1.0.2.1".into() },
+            Packet::Hello {
+                player_name: "Uilian".into(),
+                host_name: "vtbr 0.3.0".into(),
+                game_build: "1.0.2.1".into(),
+                proxy_sha256: "e38d9870fca9c3ae6dfa8418de24e922be5fbd3e55542a3bd6531377b526dc32".into(),
+                module_flags: 0,
+            },
             Packet::Welcome { player_id: 7, tick_rate: 20, world_hour: 18, world_minute: 45, weather_id: 2, server_name: "SixM BR".into() },
             Packet::PlayerJoin { player_id: 8, player_name: "Amigo".into() },
             Packet::PlayerLeave { player_id: 8 },
@@ -331,6 +411,13 @@ mod tests {
             Packet::Ping { timestamp_ms: 123456789 },
             Packet::Pong { timestamp_ms: 123456789 },
             Packet::Disconnect,
+            Packet::Challenge { nonce: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] },
+            Packet::ChallengeResponse {
+                proof: [0xAB; 32],
+                proxy_sha256: "e38d9870fca9c3ae6dfa8418de24e922be5fbd3e55542a3bd6531377b526dc32".into(),
+                module_flags: 0,
+            },
+            Packet::Kick { code: KICK_INVALID_PROXY, reason: "Proxy DLL modificado".into() },
         ];
 
         for pkt in cases {
