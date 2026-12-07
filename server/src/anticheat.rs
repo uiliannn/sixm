@@ -58,7 +58,7 @@ pub struct PendingChallenge {
 
 pub struct PlayerAcState {
     pub proxy_sha256: String,
-    pub joined_at: Instant,
+    pub first_motion_at: Option<Instant>,
     pub violations: u32,
     pub has_motion: bool,
     pub last_motion: PlayerMotion,
@@ -73,7 +73,7 @@ impl PlayerAcState {
         let now = Instant::now();
         Self {
             proxy_sha256,
-            joined_at: now,
+            first_motion_at: None,
             violations: 0,
             has_motion: false,
             last_motion: PlayerMotion::default(),
@@ -300,10 +300,17 @@ impl AntiCheatEngine {
             ));
         }
 
-        // 3. Teleporte instantaneo + Speedhack em janela de 1s (com carencia de spawn/loading)
+        // 3. Teleporte instantaneo + Speedhack em janela de 1s (carencia inicia no 1o movimento nao-zero,
+        //    apos terminar o loading de pipelines/savegame)
         let now = Instant::now();
-        let in_spawn_grace =
-            now.duration_since(st.joined_at) < Duration::from_secs(self.cfg.spawn_grace_secs);
+        let is_origin = m.x == 0.0 && m.y == 0.0 && m.z == 0.0;
+        if !is_origin && st.first_motion_at.is_none() {
+            st.first_motion_at = Some(now);
+        }
+        let in_spawn_grace = match st.first_motion_at {
+            None => true,
+            Some(t0) => now.duration_since(t0) < Duration::from_secs(self.cfg.spawn_grace_secs),
+        };
         let was_origin =
             st.last_motion.x == 0.0 && st.last_motion.y == 0.0 && st.last_motion.z == 0.0;
         if st.has_motion && !was_origin && !in_spawn_grace {
