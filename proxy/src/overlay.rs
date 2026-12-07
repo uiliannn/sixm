@@ -556,7 +556,7 @@ unsafe fn poll_keyboard_input(
             }
         }
 
-        if edge(VK_F3, &curr, prev_keys) && !st.chat_open {
+        if edge(VK_F3, &curr, prev_keys) {
             st.tab_held = !st.tab_held;
             dirty = true;
             if *key_logs < 6 {

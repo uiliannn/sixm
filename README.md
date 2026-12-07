@@ -7,9 +7,9 @@
 🌐 **Language:** **English** · [Português (Brasil)](README.pt-BR.md)
 
 [![Website](https://img.shields.io/badge/Portal-sixm.uilian.cloud-FF2E97?style=for-the-badge)](https://sixm.uilian.cloud/)
-[![Client v0.4.0](https://img.shields.io/badge/Client-v0.4.0%20(278%20KB)-22D3EE?style=for-the-badge)](https://sixm.uilian.cloud/downloads/SixM-Client-v0.4.0.zip)
-[![Server v0.4.0](https://img.shields.io/badge/Server-v0.4.0%20(200%20KB)-2BE67A?style=for-the-badge)](https://sixm.uilian.cloud/downloads/SixM-Server-v0.4.0.zip)
-[![Protocol](https://img.shields.io/badge/UDP%20Protocol-SXM1%20v3%20(20%20Hz)-FF8C1A?style=for-the-badge)](docs/ARCHITECTURE.md)
+[![Client v0.5.0](https://img.shields.io/badge/Client-v0.5.0%20(54.3%20MB)-22D3EE?style=for-the-badge)](https://sixm.uilian.cloud/downloads/SixM-Client-v0.5.0.zip)
+[![Server v0.5.0](https://img.shields.io/badge/Server-v0.5.0%20(218%20KB)-2BE67A?style=for-the-badge)](https://sixm.uilian.cloud/downloads/SixM-Server-v0.5.0.zip)
+[![Protocol](https://img.shields.io/badge/UDP%20Protocol-SXM1%20v4%20(20%20Hz)-FF8C1A?style=for-the-badge)](docs/ARCHITECTURE.md)
 
 </div>
 
@@ -25,41 +25,41 @@
 
 ---
 
-## Key Features (v0.4.0 — M1–M4)
+## Key Features (v0.5.0 — M1–M10)
 
 | Module | Highlights |
 |---|---|
-| **Fork-Agnostic Client (`SixM.exe`)** | Auto-detects any fork via `HostAdapter`, manages SHA-256-verified server resources in an isolated cache, and automatically swaps/restores your single-player `dxgi.dll` (`.sp-bak`) on join/exit. |
-| **Clean MP Proxy (`dxgi.dll`)** | **Zero cheats / zero trainer code.** Transparent DXGI forwarding to `System32\dxgi.dll`, cleanroom RVA reader (`sixm-rvas.json`) with `VirtualQuery` safety, and automatic `title_image_base` (`0x140000000`) detection. |
-| **Authoritative Anti-Cheat v1** | Pure-Rust FIPS 180-4 SHA-256 challenge-response handshake, `dxgi.dll` hash whitelist, loaded-module & debugger integrity scan, server-side teleport/speedhack/NaN/godmode rejection, UDP rate limiting, and temporary IP bans. |
-| **3D World Sync & In-Game HUD (M3+M4)** | 20 Hz UDP sync (`SXM1` v3), 50 ms linear interpolation, remote ped avatar positioning via `ped_pool`, 3D world-to-screen floating **Nametags + HP bars + distance**, interactive **Chat (`T`)**, **Player List (`Tab`)**, and **HUD toggle (`F9`)**. |
+| **Fork-Agnostic Client (`SixM.exe`)** | Self-contained Windows x64 WPF app with auto-updater (strict SemVer + TLS + SHA-256 + atomic replace), `HostAdapter` fork auto-detection, isolated resource cache, and automatic `.sp-bak` swap/restore on join/exit. |
+| **Clean MP Proxy (`dxgi.dll`)** | **Zero cheats / zero trainer code.** Transparent DXGI forwarding to `System32\dxgi.dll`, cleanroom RVA reader (`sixm-rvas.json`) with `VirtualQuery` safety, and main-thread remote MetaPed spawner with physics collision (`CPhysical::SetVelocity`). |
+| **Authoritative Anti-Cheat v1 & PvP (M7)** | Pure-Rust FIPS 180-4 SHA-256 challenge-response handshake, `dxgi.dll` hash whitelist, loaded-module & debugger scan, server-side teleport/speedhack/NaN/godmode rejection, authoritative PvP damage/range validation (anti-kill-all & anti-insta-kill), UDP rate limiting, and temporary IP bans. |
+| **RP Commands, Economy, AOI & Compact HUD (M8–M10)** | `SXM1` v4 protocol at 20 Hz with posture flags, 300 m Area-of-Interest (128+ players), RP/Admin/Economy commands (`/help`, `/players`, `/cash`, `/pay`, `/me`, `/ooc`, `/respawn`, `/admin`, `/time`, `/weather`, `/kick`, `/ban`), Docker/CasaOS Debian 24/7 server support, and conflict-free compact HUD (**`Y`** Chat, **`F3`** Players, **`F4`** HUD). |
 
 ---
 
-## Official Downloads (v0.4.0)
+## Official Downloads (v0.5.0)
 
 | Package | Link | Size | SHA-256 |
 |---|---|---|---|
-| **SixM Client v0.4.0** (`SixM.exe` + clean `dxgi.dll`) | [Download SixM-Client-v0.4.0.zip](https://sixm.uilian.cloud/downloads/SixM-Client-v0.4.0.zip) | 289 KB | `9136fe063f49b909ebf5609a79f2cd5dbf800201784753f0c01c9b3a2ecfac75` |
-| **SixM Dedicated Server v0.4.0** (`sixm-server.exe` + `server.cfg`) | [Download SixM-Server-v0.4.0.zip](https://sixm.uilian.cloud/downloads/SixM-Server-v0.4.0.zip) | 201 KB | `cb8eb7c04be1c4fcd22f312db790db257a7974cb2ae8eeb2d303971ad7df98b3` |
-| **Official Clean `dxgi.dll` v0.4.0** (for `allowed_proxy_sha256`) | Included in Client ZIP | 380 KB | `32526c25be75f87c658a34c36803a124432e3303697fb8843d2357f1edab6e1b` |
+| **SixM Client v0.5.0** (`SixM.exe` self-contained + clean `dxgi.dll`) | [Download SixM-Client-v0.5.0.zip](https://sixm.uilian.cloud/downloads/SixM-Client-v0.5.0.zip) | 54.3 MB | `6227b4d27e69c9eed65d34311468b39945f3cf8e0522b358e7716a9a83385a6c` |
+| **SixM Dedicated Server v0.5.0** (`sixm-server.exe` + `server.cfg`) | [Download SixM-Server-v0.5.0.zip](https://sixm.uilian.cloud/downloads/SixM-Server-v0.5.0.zip) | 218 KB | `fccfc22d32a789eaab4f842b3860d94d8061f7367ba195dba9ef88ef80684cde` |
+| **Official Clean `dxgi.dll` v0.5.0** (for `allowed_proxy_sha256`) | Included in Client ZIP | 396 KB | `36373f5c87527383f6a08f236d8c87e732ff494d2bf99c5728b964e47cef30ec` |
 
 ---
 
 ## Quick Start
 
 ### Players
-1. Download and extract **[SixM-Client-v0.4.0.zip](https://sixm.uilian.cloud/downloads/SixM-Client-v0.4.0.zip)**.
+1. Download and extract **[SixM-Client-v0.5.0.zip](https://sixm.uilian.cloud/downloads/SixM-Client-v0.5.0.zip)**.
 2. Run `SixM.exe`, open **Forks**, and point it to your fork folder (VTBR, CNF, larp, larp-amd, etc.).
 3. Pick a server from **Servidores** (or enter an IP in **Conexão Direta**) and click **Conectar**.
-4. In-game hotkeys:
-   - **`T`** — Open chat input (`Enter` to send, `Esc` to cancel)
-   - **`Tab`** (hold) — Player list with distance, coordinates, HP, and ping
-   - **`F9`** — Toggle HUD overlay
+4. In-game hotkeys (100% conflict-free with game/VTBR controls):
+   - **`Y`** — Open chat input (`Enter` to send, `Esc` to cancel; supports `/help`, `/cash`, `/pay`, `/me`, `/admin`, `/time`)
+   - **`F3`** — Toggle player list with distance, coordinates, HP, and ping
+   - **`F4`** — Toggle HUD overlay
 
-### Server Owners
-1. Download and extract **[SixM-Server-v0.4.0.zip](https://sixm.uilian.cloud/downloads/SixM-Server-v0.4.0.zip)**.
-2. Edit `server.cfg` (set `server_name`, `bind_addr`, and optionally `server_key` from `SixM.exe → Criar Servidor` to list on [sixm.uilian.cloud](https://sixm.uilian.cloud/)).
+### Server Owners (Windows or Docker/CasaOS Linux)
+1. Download and extract **[SixM-Server-v0.5.0.zip](https://sixm.uilian.cloud/downloads/SixM-Server-v0.5.0.zip)** (or deploy 24/7 on Debian/CasaOS using [`docker-compose.yml`](docker-compose.yml) — see [`docker/README.md`](docker/README.md)).
+2. Edit `server.cfg` (set `server_name`, `admin_password`, `bind_addr`, and optionally `server_key` from `SixM.exe → Criar Servidor` to list on [sixm.uilian.cloud](https://sixm.uilian.cloud/)).
 3. Run `sixm-server.exe` and open UDP port `30120`.
 
 ---

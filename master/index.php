@@ -247,8 +247,8 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     fork derivado da mesma base — sem bagunçar seu single-player.
                 </p>
                 <div class="hero__actions">
-                    <a href="downloads/SixM-Client-v0.4.0.zip" class="btn-neon">⬇ BAIXAR SIXM CLIENT v0.4.0</a>
-                    <a href="downloads/SixM-Server-v0.4.0.zip" class="btn-cyan">⚙ BAIXAR SERVIDOR DEDICADO</a>
+                    <a href="downloads/SixM-Client-v0.5.0.zip" class="btn-neon">⬇ BAIXAR SIXM CLIENT v0.5.0</a>
+                    <a href="downloads/SixM-Server-v0.5.0.zip" class="btn-cyan">⚙ BAIXAR SERVIDOR DEDICADO</a>
                 </div>
             </div>
 
@@ -273,7 +273,7 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     <span class="chip ok">✔ VTBR / CNF / larp</span>
                     <span class="chip ok">✔ Anti-Cheat v1</span>
                     <span class="chip">dxgi.dll Limpo (Zero Cheats)</span>
-                    <span class="chip">HUD Chat (T) + Tab</span>
+                    <span class="chip">HUD Chat (Y) + Players (F3)</span>
                     <span class="chip">SHA-256 Obrigatório</span>
                 </div>
             </div>
@@ -282,33 +282,33 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
 
     <section class="section" id="downloads">
         <div class="container">
-            <h2 class="sec-title">Downloads Oficiais — v0.4.0</h2>
-            <p class="sec-sub">Binários leves em Rust + WPF, com proxy <code>dxgi.dll</code> limpo (zero cheats), Anti-Cheat v1 autoritativo e HUD in-game (<code>T</code> Chat / <code>Tab</code> Jogadores / <code>F9</code> HUD).</p>
+            <h2 class="sec-title">Downloads Oficiais — v0.5.0</h2>
+            <p class="sec-sub">Binários em Rust + WPF (self-contained), proxy <code>dxgi.dll</code> limpo (zero cheats), PvP autoritativo, comandos RP/Economia/Admin, AOI 300m (128+ jogadores), Docker/CasaOS, Auto-Updater seguro e HUD compacto (<code>Y</code> Chat / <code>F3</code> Jogadores / <code>F4</code> HUD).</p>
             <div class="grid-3">
                 <div class="card pink">
                     <div class="srv-top">
-                        <h3>SixM Client v0.4.0</h3>
-                        <span class="badge on">289 KB · Windows x64</span>
+                        <h3>SixM Client v0.5.0</h3>
+                        <span class="badge on">54.3 MB · Windows x64</span>
                     </div>
-                    <p>Inclui <code>SixM.exe</code>, proxy limpo <code>runtime\dxgi.dll</code> com swap/restore automático (<code>.sp-bak</code>) e template <code>sixm-rvas.example.json</code>.</p>
+                    <p>Inclui <code>SixM.exe</code> (self-contained + Auto-Updater SHA-256), proxy limpo <code>runtime\dxgi.dll</code> com swap/restore automático (<code>.sp-bak</code>) e <code>sixm-rvas.json</code>.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        SHA-256: 9136fe063f49b909ebf5609a79f2cd5dbf800201784753f0c01c9b3a2ecfac75
+                        SHA-256: 6227b4d27e69c9eed65d34311468b39945f3cf8e0522b358e7716a9a83385a6c
                     </div>
                     <div style="margin-top:8px;">
-                        <a href="downloads/SixM-Client-v0.4.0.zip" class="btn-neon" style="padding:10px 20px;font-size:1rem;">⬇ Baixar SixM-Client-v0.4.0.zip</a>
+                        <a href="downloads/SixM-Client-v0.5.0.zip" class="btn-neon" style="padding:10px 20px;font-size:1rem;">⬇ Baixar SixM-Client-v0.5.0.zip</a>
                     </div>
                 </div>
                 <div class="card">
                     <div class="srv-top">
-                        <h3>SixM Server v0.4.0</h3>
-                        <span class="badge on">201 KB · UDP 20 Hz</span>
+                        <h3>SixM Server v0.5.0</h3>
+                        <span class="badge on">218 KB · UDP 20 Hz</span>
                     </div>
-                    <p>Servidor dedicado em Rust (<code>sixm-server.exe</code>) com <code>server.cfg</code> pré-configurado com Anti-Cheat v1 e whitelist oficial do <code>dxgi.dll</code>.</p>
+                    <p>Servidor dedicado em Rust (<code>sixm-server.exe</code>) com PvP autoritativo, comandos RP/Admin/Economia, AOI 300m, Anti-Cheat v1 e suporte Docker/CasaOS.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        SHA-256: cb8eb7c04be1c4fcd22f312db790db257a7974cb2ae8eeb2d303971ad7df98b3
+                        SHA-256: fccfc22d32a789eaab4f842b3860d94d8061f7367ba195dba9ef88ef80684cde
                     </div>
                     <div style="margin-top:8px;">
-                        <a href="downloads/SixM-Server-v0.4.0.zip" class="btn-cyan" style="padding:9px 18px;font-size:1rem;">⬇ Baixar SixM-Server-v0.4.0.zip</a>
+                        <a href="downloads/SixM-Server-v0.5.0.zip" class="btn-cyan" style="padding:9px 18px;font-size:1rem;">⬇ Baixar SixM-Server-v0.5.0.zip</a>
                     </div>
                 </div>
                 <div class="card orange">
@@ -316,9 +316,9 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                         <h3>Anti-Cheat v1 Oficial</h3>
                         <span class="badge on">Challenge SHA-256</span>
                     </div>
-                    <p>Verificação criptográfica de <code>dxgi.dll</code> no handshake, detecção de módulos suspeitos, anti-teleporte/speedhack, anti-godmode e rate-limit UDP.</p>
+                    <p>Verificação criptográfica de <code>dxgi.dll</code> no handshake, detecção de módulos suspeitos, anti-teleporte/speedhack, anti-godmode, anti-kill-all e rate-limit UDP.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        dxgi.dll: 32526c25be75f87c658a34c36803a124432e3303697fb8843d2357f1edab6e1b
+                        dxgi.dll: 36373f5c87527383f6a08f236d8c87e732ff494d2bf99c5728b964e47cef30ec
                     </div>
                 </div>
             </div>
@@ -338,7 +338,7 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     <div class="tut-card__body">
                         <div class="tut-step"><span class="tut-num">1</span> Aponte a pasta do seu Fork</div>
                         <p style="color:#D2CAE8;font-size:.94rem;">
-                            Extraia o <code>SixM-Client-v0.4.0.zip</code>, abra o <strong>SixM.exe</strong> e vá na aba <strong>Forks</strong>.
+                            Extraia o <code>SixM-Client-v0.5.0.zip</code>, abra o <strong>SixM.exe</strong> e vá na aba <strong>Forks</strong>.
                             Selecione a pasta do seu fork (VTBR, CNF, larp, larp-amd, Gimmzy) — o <code>HostAdapter</code> detecta tudo automaticamente.
                         </p>
                     </div>
@@ -358,18 +358,18 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     <div class="tut-card__body">
                         <div class="tut-step"><span class="tut-num">3</span> Hospede seu Próprio Servidor</div>
                         <p style="color:#D2CAE8;font-size:.94rem;">
-                            Extraia o <code>SixM-Server-v0.4.0.zip</code>, edite o <code>server.cfg</code> (já vem com Anti-Cheat v1 e whitelist oficial do <code>dxgi.dll</code>)
+                            Extraia o <code>SixM-Server-v0.5.0.zip</code>, edite o <code>server.cfg</code> (ou suba via Docker/CasaOS no Debian 24/7)
                             e execute <code>sixm-server.exe</code> liberando a porta UDP <code>30120</code>.
                         </p>
                     </div>
                 </div>
                 <div class="tut-card">
-                    <img src="assets/sixm-hud-ingame.jpg" alt="HUD In-Game do SixM com Placar Tab e Anti-Cheat OK" loading="lazy">
+                    <img src="assets/sixm-hud-ingame.jpg" alt="HUD In-Game do SixM v0.5.0 com Placar F3 e Anti-Cheat OK" loading="lazy">
                     <div class="tut-card__body">
                         <div class="tut-step"><span class="tut-num">4</span> Controles Dentro do Jogo</div>
                         <p style="color:#D2CAE8;font-size:.94rem;">
-                            No topo-centro aparece o status <code>AC OK | Sync ON</code>. Pressione <strong><code>T</code></strong> para abrir o Chat,
-                            segure <strong><code>Tab</code></strong> para ver Jogadores, distância e <code>[Carro]</code>, e <strong><code>F9</code></strong> para ocultar/mostrar o HUD.
+                            No topo-centro aparece o status <code>AC OK | Sync ON</code>. Pressione <strong><code>Y</code></strong> para Chat e comandos RP (<code>/help</code>, <code>/cash</code>, <code>/pay</code>, <code>/me</code>, <code>/admin</code>, <code>/time</code>),
+                            <strong><code>F3</code></strong> para Lista de Jogadores e <strong><code>F4</code></strong> para ocultar/mostrar o HUD — zero conflito com os atalhos do jogo/VTBR.
                         </p>
                     </div>
                 </div>

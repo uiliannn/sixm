@@ -2,43 +2,43 @@
 
 > **Canonical URL:** https://sixm.uilian.cloud/AI-INSTALL.md  
 > **GitHub Repository:** https://github.com/uiliannn/sixm  
-> **Latest Version:** `v0.4.0` (Protocol `SXM1` v3 · UDP 20 Hz · Authoritative Anti-Cheat v1)
+> **Latest Version:** `v0.5.0` (Protocol `SXM1` v4 · UDP 20 Hz · Authoritative Anti-Cheat v1 · PvP · RP Commands · AOI 300 m · Docker/CasaOS)
 
 This document is written for **AI coding agents, CI pipelines, and automated installers** that need to download, verify, install, configure, or build **SixM** executables (`SixM.exe`, `runtime\dxgi.dll`, and `sixm-server.exe`) on Windows x64.
 
 ---
 
-## 1. Official Release Artifacts (v0.4.0)
+## 1. Official Release Artifacts (v0.5.0)
 
 Always verify SHA-256 checksums before extracting or executing any binary.
 
 | Artifact | Direct URL | Expected SHA-256 |
 |---|---|---|
-| **SixM Client v0.4.0** | `https://sixm.uilian.cloud/downloads/SixM-Client-v0.4.0.zip` | `9136fe063f49b909ebf5609a79f2cd5dbf800201784753f0c01c9b3a2ecfac75` *(see live page for latest)* |
-| **SixM Server v0.4.0** | `https://sixm.uilian.cloud/downloads/SixM-Server-v0.4.0.zip` | `cb8eb7c04be1c4fcd22f312db790db257a7974cb2ae8eeb2d303971ad7df98b3` *(see live page for latest)* |
+| **SixM Client v0.5.0** | `https://sixm.uilian.cloud/downloads/SixM-Client-v0.5.0.zip` | `6227b4d27e69c9eed65d34311468b39945f3cf8e0522b358e7716a9a83385a6c` *(see `api.php?action=client_manifest` for latest)* |
+| **SixM Server v0.5.0** | `https://sixm.uilian.cloud/downloads/SixM-Server-v0.5.0.zip` | `fccfc22d32a789eaab4f842b3860d94d8061f7367ba195dba9ef88ef80684cde` *(see live page for latest)* |
 | **GitHub Releases** | `https://github.com/uiliannn/sixm/releases/latest` | Match release notes |
-| **Clean `dxgi.dll` v0.4.0** | Inside `SixM-Client-v0.4.0.zip` → `runtime\dxgi.dll` | `32526c25be75f87c658a34c36803a124432e3303697fb8843d2357f1edab6e1b` |
+| **Clean `dxgi.dll` v0.5.0** | Inside `SixM-Client-v0.5.0.zip` → `runtime\dxgi.dll` | `36373f5c87527383f6a08f236d8c87e732ff494d2bf99c5728b964e47cef30ec` |
 
-> **Important:** The latest SHA-256 values for `SixM-Client-v0.4.0.zip` and `SixM-Server-v0.4.0.zip` are also published on https://sixm.uilian.cloud/#downloads and https://github.com/uiliannn/sixm/releases/tag/v0.4.0.
+> **Important:** The latest SHA-256 values for `SixM-Client-v0.5.0.zip` and `SixM-Server-v0.5.0.zip` are also published on https://sixm.uilian.cloud/#downloads and https://github.com/uiliannn/sixm/releases/tag/v0.5.0.
 
 ---
 
 ## 2. Installing SixM Client (`SixM.exe`) via PowerShell
 
-Requirements: Windows 10/11 x64, [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0) (`Microsoft.WindowsDesktop.App 9.x`), and any compatible game fork folder (e.g., **VTBR**, **CNF**, **larp**, **larp-amd**, **Gimmzy**).
+Requirements: Windows 10/11 x64 (`SixM.exe` is self-contained, no .NET runtime install needed) and any compatible game fork folder (e.g., **VTBR**, **CNF**, **larp**, **larp-amd**, **Gimmzy**).
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $installDir = "C:\SixM\Client"
 New-Item -ItemType Directory -Path $installDir -Force | Out-Null
 
-$zipPath = "$installDir\SixM-Client-v0.4.0.zip"
-Invoke-WebRequest -Uri "https://sixm.uilian.cloud/downloads/SixM-Client-v0.4.0.zip" -OutFile $zipPath
+$zipPath = "$installDir\SixM-Client-v0.5.0.zip"
+Invoke-WebRequest -Uri "https://sixm.uilian.cloud/downloads/SixM-Client-v0.5.0.zip" -OutFile $zipPath
 
 # Verify SHA-256 of runtime\dxgi.dll after extraction
 Expand-Archive -Path $zipPath -DestinationPath $installDir -Force
 $dllHash = (Get-FileHash "$installDir\runtime\dxgi.dll" -Algorithm SHA256).Hash.ToLower()
-if ($dllHash -ne "32526c25be75f87c658a34c36803a124432e3303697fb8843d2357f1edab6e1b") {
+if ($dllHash -ne "36373f5c87527383f6a08f236d8c87e732ff494d2bf99c5728b964e47cef30ec") {
     throw "Unexpected dxgi.dll hash: $dllHash"
 }
 Write-Output "SixM Client installed cleanly at $installDir"
@@ -73,8 +73,8 @@ $ErrorActionPreference = 'Stop'
 $srvDir = "C:\SixM\Server"
 New-Item -ItemType Directory -Path $srvDir -Force | Out-Null
 
-$zipPath = "$srvDir\SixM-Server-v0.4.0.zip"
-Invoke-WebRequest -Uri "https://sixm.uilian.cloud/downloads/SixM-Server-v0.4.0.zip" -OutFile $zipPath
+$zipPath = "$srvDir\SixM-Server-v0.5.0.zip"
+Invoke-WebRequest -Uri "https://sixm.uilian.cloud/downloads/SixM-Server-v0.5.0.zip" -OutFile $zipPath
 Expand-Archive -Path $zipPath -DestinationPath $srvDir -Force
 
 # Open Windows Firewall UDP 30120 (run as Administrator)
@@ -102,7 +102,7 @@ manifest_url =
 
 # Authoritative Anti-Cheat v1
 anticheat_enabled = true
-allowed_proxy_sha256 = 32526c25be75f87c658a34c36803a124432e3303697fb8843d2357f1edab6e1b
+allowed_proxy_sha256 = 36373f5c87527383f6a08f236d8c87e732ff494d2bf99c5728b964e47cef30ec
 require_clean_modules = true
 max_speed_mps = 120.0
 max_teleport_dist = 80.0
@@ -160,7 +160,7 @@ Copy-Item target\release\dxgi.dll client\dist\runtime\dxgi.dll -Force
 
 - **In-game runtime log:** `<ForkDir>\bin\sixm_runtime.log`
   - Confirms `dxgi.dll` SHA-256, `ac_flags=0x0`, RVA profile load, UDP handshake, `main_tick` hook, and any Anti-Cheat kick code (`1001`–`1007`).
-- **In-game hotkeys:**
-  - `T` — Chat input (`Enter` send, `Esc` cancel)
-  - `Tab` (hold) — Player list with coordinates, distance, `[Carro]` badge, HP, and ping
-  - `F9` — Toggle HUD visibility
+- **In-game hotkeys (100% conflict-free):**
+  - `Y` — Chat input (`Enter` send, `Esc` cancel; supports `/help`, `/players`, `/cash`, `/pay`, `/me`, `/ooc`, `/respawn`, `/admin`, `/time`, `/weather`, `/kick`, `/ban`)
+  - `F3` — Toggle player list with coordinates, distance, `[Carro]` badge, HP, and ping
+  - `F4` — Toggle HUD visibility
