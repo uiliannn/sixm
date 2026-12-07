@@ -1,0 +1,41 @@
+name: sixm-server
+services:
+  sixm-server:
+    container_name: sixm-server
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - target: 30120
+        published: "30120"
+        protocol: udp
+    volumes:
+      - type: bind
+        source: /DATA/AppData/sixm-server
+        target: /data
+    x-casaos:
+      ports:
+        - container: "30120"
+          description:
+            en_us: SixM UDP Multiplayer Port (20 Hz)
+            pt_br: Porta UDP Multiplayer do SixM (20 Hz)
+      volumes:
+        - container: /data
+          description:
+            en_us: Persistent server.cfg directory
+            pt_br: Pasta persistente do server.cfg
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: sixm-server
+  title:
+    en_us: SixM Dedicated Server
+    pt_br: SixM Servidor Dedicado
+  tagline:
+    en_us: Fork-Agnostic UDP 20 Hz Multiplayer Server + Anti-Cheat v1
+    pt_br: Servidor Multiplayer UDP 20 Hz Agnóstico a Fork + Anti-Cheat v1
+  category: Gaming
+  author: SixM
+  project_url: https://sixm.uilian.cloud/

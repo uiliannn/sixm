@@ -1,0 +1,11 @@
+target/
+client/
+master/
+releases/
+proxy/
+runtime/
+.git/
+*.zip
+*.exe
+*.dll
+*.log
