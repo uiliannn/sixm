@@ -33,12 +33,12 @@ struct Mat44([f32; 16]);
 
 #[repr(C, align(16))]
 struct PedCreationParams {
-    raw: [u8; 256],
+    raw: [u8; 0x180],
 }
 
 impl Default for PedCreationParams {
     fn default() -> Self {
-        Self { raw: [0u8; 256] }
+        Self { raw: [0u8; 0x180] }
     }
 }
 
@@ -64,6 +64,7 @@ struct SpawnerState {
     latest_remotes: Vec<SixMRemotePlayer>,
     spawned: HashMap<u32, u64>,
     pending: HashMap<u32, PendingSpawn>,
+    ready_ticks: u32,
 }
 
 static STATE: OnceLock<Mutex<SpawnerState>> = OnceLock::new();
@@ -165,6 +166,7 @@ pub fn try_install_main_tick_hook(base: usize, rvas: &RvaProfile) -> Result<(), 
         latest_remotes: Vec::new(),
         spawned: HashMap::new(),
         pending: HashMap::new(),
+        ready_ticks: 0,
     }));
 
     let stub = alloc_near(callsite).ok_or("falha ao alocar stub RWX proximo")?;
@@ -261,6 +263,22 @@ fn teleport_ped(base: usize, rvas: &RvaProfile, ped: u64, pos: [f32; 3], heading
 fn step_remote_peds(st: &mut SpawnerState) {
     let base = st.base;
     let rvas = st.rvas.clone();
+
+    // So spawna depois que o ped do jogador local existir no mundo por ~60 ticks (evita spawn na tela de loading)
+    let local_ped_ready = base
+        .checked_add(rvas.local_player_ped)
+        .filter(|&a| is_readable(a, 8))
+        .map(|a| unsafe { std::ptr::read_unaligned(a as *const usize) } > 0x10000)
+        .unwrap_or(false);
+    if !local_ped_ready {
+        st.ready_ticks = 0;
+        return;
+    }
+    if st.ready_ticks < 60 {
+        st.ready_ticks += 1;
+        return;
+    }
+
     let remotes = st.latest_remotes.clone();
 
     let active_ids: HashSet<u32> = remotes.iter().map(|r| r.player_id).collect();
