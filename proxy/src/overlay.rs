@@ -460,7 +460,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
         draw_panel(mem_dc, pill_x, 12, pill_x + pill_w, 42, rgb(14, 16, 26), pill_border);
         draw_text_line(mem_dc, &pill_text, pill_x + 14, 14, pill_x + pill_w - 10, 40, pill_color);
 
-        // 2. Bottom-left Chat Feed + Input (`T`)
+        // 2. Bottom-center Chat Feed + Input (`T`) — nunca sobrepoe o minimapa no canto esquerdo
         let recent_count = shared
             .chat_lines
             .iter()
@@ -468,13 +468,14 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             .count();
 
         if shared.chat_open || recent_count > 0 {
-            let box_w = 460.min(w - 32);
+            let box_w = 540.min(w - 32);
+            let box_x = ((w - box_w) / 2).max(16);
             let lines_h = (recent_count.min(8) as i32) * 22;
-            let input_h = if shared.chat_open { 34 } else { 0 };
-            let box_h = (lines_h + input_h + 18).max(48);
-            let top = (h - box_h - 24).max(60);
+            let input_h = if shared.chat_open { 42 } else { 0 };
+            let box_h = (lines_h + input_h + 22).max(56);
+            let top = (h - box_h - 36).max(60);
 
-            draw_panel(mem_dc, 16, top, 16 + box_w, top + box_h, rgb(12, 14, 24), rgb(0, 200, 255));
+            draw_panel(mem_dc, box_x, top, box_x + box_w, top + box_h, rgb(12, 14, 24), rgb(0, 200, 255));
 
             let mut y = top + 8;
             for line in shared
@@ -488,15 +489,15 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
                 .rev()
             {
                 let msg = format!("[{}] {}", line.sender, line.text);
-                draw_text_line(mem_dc, &msg, 26, y, 16 + box_w - 10, y + 20, rgb(235, 240, 250));
+                draw_text_line(mem_dc, &msg, box_x + 12, y, box_x + box_w - 12, y + 20, rgb(235, 240, 250));
                 y += 22;
             }
 
             if shared.chat_open {
-                let in_top = top + box_h - 36;
-                draw_panel(mem_dc, 24, in_top, 16 + box_w - 8, in_top + 28, rgb(24, 28, 44), rgb(255, 64, 160));
-                let prompt = format!("> {}_", shared.chat_input);
-                draw_text_line(mem_dc, &prompt, 32, in_top + 2, 16 + box_w - 16, in_top + 26, rgb(255, 255, 255));
+                let in_top = top + box_h - 38;
+                draw_panel(mem_dc, box_x + 10, in_top, box_x + box_w - 10, in_top + 30, rgb(24, 28, 44), rgb(255, 64, 160));
+                let prompt = format!("Chat > {}_", shared.chat_input);
+                draw_text_line(mem_dc, &prompt, box_x + 18, in_top + 3, box_x + box_w - 18, in_top + 27, rgb(255, 255, 255));
             }
         }
 
@@ -577,9 +578,9 @@ unsafe fn poll_keyboard_input(hwnd: HWND, shared: &Arc<Mutex<OverlayShared>>, pr
             dirty = true;
         }
 
-        let new_tab = curr[VK_F6 as usize] && !st.chat_open;
-        if new_tab != st.tab_held {
-            st.tab_held = new_tab;
+        // F6: toggle (aperta uma vez abre, aperta de novo fecha — nao precisa segurar!)
+        if edge(VK_F6, &curr, prev_keys) && !st.chat_open {
+            st.tab_held = !st.tab_held;
             dirty = true;
         }
 
