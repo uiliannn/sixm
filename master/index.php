@@ -191,6 +191,25 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
             font-family: Consolas, monospace; font-size: .86rem; color: #C9F5FF; overflow-x: auto; line-height: 1.6;
         }
 
+        /* Tutorial Gallery */
+        .tut-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 22px; }
+        .tut-card {
+            background: var(--card); border: 1px solid var(--border-soft); border-radius: 14px;
+            overflow: hidden; display: flex; flex-direction: column; transition: transform .2s, border-color .2s;
+        }
+        .tut-card:hover { transform: translateY(-3px); border-color: rgba(255, 46, 151, 0.45); }
+        .tut-card img { width: 100%; height: 210px; object-fit: cover; object-position: top; border-bottom: 1px solid var(--border-soft); background: #0B0617; }
+        .tut-card__body { padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; }
+        .tut-step {
+            display: inline-flex; align-items: center; gap: 8px; font-family: 'Bebas Neue', sans-serif;
+            font-size: 1.25rem; letter-spacing: .05em; color: #fff;
+        }
+        .tut-num {
+            display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+            border-radius: 999px; background: linear-gradient(135deg, var(--pink), var(--orange));
+            font-size: .95rem; color: #fff;
+        }
+
         footer { padding: 40px 0; border-top: 1px solid var(--border); text-align: center; color: var(--dim); font-size: .92rem; }
         @media (max-width: 900px) { .hero__wrap { grid-template-columns: 1fr; } }
     </style>
@@ -204,9 +223,11 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
             </a>
             <nav class="nav__links">
                 <a href="#downloads">Download</a>
+                <a href="#tutorial">Tutorial</a>
                 <a href="#recursos">Recursos</a>
                 <a href="#servidores">Servidores</a>
                 <a href="#hospedar">Hospedar</a>
+                <a href="AI-INSTALL.md" target="_blank">Guia para IAs</a>
                 <a href="api.php?action=servers" target="_blank">API JSON</a>
                 <a href="#downloads" class="nav__cta">Baixar SixM</a>
             </nav>
@@ -304,6 +325,58 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
         </div>
     </section>
 
+    <section class="section" id="tutorial">
+        <div class="container">
+            <h2 class="sec-title">Tutorial Passo a Passo</h2>
+            <p class="sec-sub">
+                Em menos de 2 minutos você conecta no multiplayer sem mexer no seu single-player.
+                Para agentes de IA e automação, leia também o <a href="AI-INSTALL.md" target="_blank"><strong>AI-INSTALL.md</strong></a>.
+            </p>
+            <div class="tut-grid">
+                <div class="tut-card">
+                    <img src="assets/sixm-forks.png" alt="Aba Forks do SixM Client" loading="lazy">
+                    <div class="tut-card__body">
+                        <div class="tut-step"><span class="tut-num">1</span> Aponte a pasta do seu Fork</div>
+                        <p style="color:#D2CAE8;font-size:.94rem;">
+                            Extraia o <code>SixM-Client-v0.4.0.zip</code>, abra o <strong>SixM.exe</strong> e vá na aba <strong>Forks</strong>.
+                            Selecione a pasta do seu fork (VTBR, CNF, larp, larp-amd, Gimmzy) — o <code>HostAdapter</code> detecta tudo automaticamente.
+                        </p>
+                    </div>
+                </div>
+                <div class="tut-card">
+                    <img src="assets/sixm-servidores.png" alt="Lista de Servidores do SixM Client" loading="lazy">
+                    <div class="tut-card__body">
+                        <div class="tut-step"><span class="tut-num">2</span> Escolha um Servidor ou IP Direto</div>
+                        <p style="color:#D2CAE8;font-size:.94rem;">
+                            Na aba <strong>Servidores</strong> (ou <strong>Conexão Direta</strong>, ex.: <code>127.0.0.1:30120</code>), clique em <strong>Conectar</strong>.
+                            O SixM faz backup do seu <code>dxgi.dll</code> single-player em <code>.sp-bak</code> e ativa o proxy limpo (zero cheats).
+                        </p>
+                    </div>
+                </div>
+                <div class="tut-card">
+                    <img src="assets/sixm-direta.png" alt="Conexão Direta do SixM Client" loading="lazy">
+                    <div class="tut-card__body">
+                        <div class="tut-step"><span class="tut-num">3</span> Hospede seu Próprio Servidor</div>
+                        <p style="color:#D2CAE8;font-size:.94rem;">
+                            Extraia o <code>SixM-Server-v0.4.0.zip</code>, edite o <code>server.cfg</code> (já vem com Anti-Cheat v1 e whitelist oficial do <code>dxgi.dll</code>)
+                            e execute <code>sixm-server.exe</code> liberando a porta UDP <code>30120</code>.
+                        </p>
+                    </div>
+                </div>
+                <div class="tut-card">
+                    <img src="assets/sixm-hud-ingame.jpg" alt="HUD In-Game do SixM com Placar Tab e Anti-Cheat OK" loading="lazy">
+                    <div class="tut-card__body">
+                        <div class="tut-step"><span class="tut-num">4</span> Controles Dentro do Jogo</div>
+                        <p style="color:#D2CAE8;font-size:.94rem;">
+                            No topo-centro aparece o status <code>AC OK | Sync ON</code>. Pressione <strong><code>T</code></strong> para abrir o Chat,
+                            segure <strong><code>Tab</code></strong> para ver Jogadores, distância e <code>[Carro]</code>, e <strong><code>F9</code></strong> para ocultar/mostrar o HUD.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
     <section class="section" id="recursos">
         <div class="container">
             <h2 class="sec-title">Feito para toda a comunidade de forks</h2>
@@ -375,7 +448,10 @@ Content-Type: application/json
     <footer>
         <div class="container">
             <strong style="color:#fff;">SIXM</strong> · Plataforma Multiplayer &amp; Server Browser Agnóstica a Fork ·
-            <a href="api.php?action=servers" target="_blank">Master API</a>
+            <a href="#tutorial">Tutorial</a> ·
+            <a href="AI-INSTALL.md" target="_blank">AI-INSTALL.md</a> ·
+            <a href="api.php?action=servers" target="_blank">Master API</a> ·
+            <a href="https://github.com/uiliannn/sixm" target="_blank">GitHub</a>
         </div>
     </footer>
 </body>
