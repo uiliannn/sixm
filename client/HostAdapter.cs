@@ -140,7 +140,7 @@ namespace SixM
             psi.Environment[p + "FSR_PATH"] = Path.Combine(host.BinDir, "fsr");
             psi.Environment[p + "SHADER_REPLACE"] = Path.Combine(host.BinDir, "shader-replace");
             psi.Environment[p + "CONTROLS_INI"] = Path.Combine(host.HostDir, "controls.ini");
-            psi.Environment[p + "DISPLAY_MODE"] = "borderless";
+            psi.Environment[p + "DISPLAY_MODE"] = "windowed";
 
             // Contrato universal SixM para runtime/plugins
             psi.Environment["SIXM_SESSION"] = sessionJsonPath;

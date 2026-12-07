@@ -89,6 +89,21 @@ pub fn spawned_avatar_count() -> usize {
     SPAWNED_COUNT.load(Ordering::Relaxed)
 }
 
+fn log_spawner(msg: &str) {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("sixm_runtime.log"))
+            {
+                use std::io::Write;
+                let _ = writeln!(f, "{}", msg);
+            }
+        }
+    }
+}
+
 pub fn update_remote_targets(remotes: &[SixMRemotePlayer]) {
     if let Some(lock) = STATE.get() {
         if let Ok(mut st) = lock.lock() {
@@ -464,6 +479,10 @@ fn step_remote_peds(st: &mut SpawnerState) {
                 st.pending.remove(&rp.player_id);
                 if ped >= 0x10000 {
                     st.spawned.insert(rp.player_id, ped);
+                    log_spawner(&format!(
+                        "[SixM-M5] Spawned ped id={} ptr=0x{:x} at ({:.1},{:.1},{:.1})",
+                        rp.player_id, ped, rp.x, rp.y, rp.z
+                    ));
                 }
             } else if pend.retries == 0 {
                 st.pending.remove(&rp.player_id);
@@ -495,6 +514,10 @@ fn step_remote_peds(st: &mut SpawnerState) {
             let ped = spawn_ped_at(base, &rvas, model_id, [rp.x, rp.y, rp.z], rp.heading);
             if ped >= 0x10000 {
                 st.spawned.insert(rp.player_id, ped);
+                log_spawner(&format!(
+                    "[SixM-M5] Spawned ped (cached) id={} ptr=0x{:x} at ({:.1},{:.1},{:.1})",
+                    rp.player_id, ped, rp.x, rp.y, rp.z
+                ));
             }
         } else {
             st.pending.insert(

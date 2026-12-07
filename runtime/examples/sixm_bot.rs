@@ -70,6 +70,10 @@ fn main() {
                 cur_y = goal_y;
                 cur_z = goal_z;
                 initialized = true;
+                println!(
+                    "[{}] Alvo detectado (#{} em {:.1}, {:.1}, {:.1}) -> orbitando a 3.5m!",
+                    bot_name, target.player_id, target.x, target.y, target.z
+                );
             } else {
                 // Move suavemente (max 1.5m por tick de 50ms = 30 m/s, 100% dentro do Anti-Cheat)
                 let dx = goal_x - cur_x;
