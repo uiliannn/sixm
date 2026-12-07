@@ -1,0 +1,23 @@
+# Build & binaries
+bin/
+obj/
+dist/
+target/
+*.exe
+*.dll
+*.pdb
+
+# IDE & OS
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
+
+# Secrets & local runtime data
+master/config.php
+master/uploads/
+*.env
+*.bak
+*.log
