@@ -139,6 +139,15 @@ pub struct RvaProfile {
     pub pool_elem_size: usize,
     pub pool_max_count: usize,
     pub pool_flags: usize,
+    pub main_tick_callsite: usize,
+    pub main_tick_orig_target: usize,
+    pub fn_get_model_id_from_hash64: usize,
+    pub fn_request_model_by_id: usize,
+    pub fn_has_model_loaded: usize,
+    pub fn_ped_params_ctor: usize,
+    pub fn_create_ped_direct: usize,
+    pub fn_add_ped_to_world: usize,
+    pub fn_ped_teleport: usize,
 }
 
 impl RvaProfile {
@@ -152,6 +161,18 @@ impl RvaProfile {
 
     pub fn has_ped_pool(&self) -> bool {
         self.ped_pool != 0 && self.pool_elem_size != 0 && self.pool_max_count != 0 && self.pool_flags != 0
+    }
+
+    pub fn has_spawner(&self) -> bool {
+        self.main_tick_callsite != 0
+            && self.main_tick_orig_target != 0
+            && self.fn_get_model_id_from_hash64 != 0
+            && self.fn_request_model_by_id != 0
+            && self.fn_has_model_loaded != 0
+            && self.fn_ped_params_ctor != 0
+            && self.fn_create_ped_direct != 0
+            && self.fn_add_ped_to_world != 0
+            && self.fn_ped_teleport != 0
     }
 
     pub fn load_from_json(raw: &str) -> Self {
@@ -172,6 +193,15 @@ impl RvaProfile {
             pool_elem_size: parse_hex_field(raw, "pool_elem_size"),
             pool_max_count: parse_hex_field(raw, "pool_max_count"),
             pool_flags: parse_hex_field(raw, "pool_flags"),
+            main_tick_callsite: parse_hex_field(raw, "main_tick_callsite"),
+            main_tick_orig_target: parse_hex_field(raw, "main_tick_orig_target"),
+            fn_get_model_id_from_hash64: parse_hex_field(raw, "get_model_id_from_hash64"),
+            fn_request_model_by_id: parse_hex_field(raw, "request_model_by_id"),
+            fn_has_model_loaded: parse_hex_field(raw, "has_model_loaded"),
+            fn_ped_params_ctor: parse_hex_field(raw, "ped_params_ctor"),
+            fn_create_ped_direct: parse_hex_field(raw, "create_ped_direct"),
+            fn_add_ped_to_world: parse_hex_field(raw, "add_ped_to_world"),
+            fn_ped_teleport: parse_hex_field(raw, "ped_teleport"),
         }
     }
 
@@ -360,6 +390,11 @@ impl GameBridge {
         self.loaded_from.as_deref()
     }
 
+    pub fn title_base(&mut self) -> usize {
+        self.ensure_base();
+        self.title_base
+    }
+
     fn ensure_base(&mut self) -> bool {
         if self.title_base != 0 {
             return true;
@@ -439,6 +474,7 @@ impl GameBridge {
                 vz,
                 health,
                 flags: 1,
+                model_hash: 0,
             })
         }
     }

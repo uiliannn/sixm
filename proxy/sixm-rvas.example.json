@@ -1,5 +1,5 @@
 {
-  "notes": "SixM Cleanroom RVA Profile v2 (M3+M4: posicao/heading local, camera 3D para nametags, pool de peds para avatares remotos e relogio autoritativo; zero cheats).",
+  "notes": "SixM Cleanroom RVA Profile v3 (M3+M4+M5: posicao local, camera 3D, relogio autoritativo, hook main_tick e spawn/teleport de avatares remotos; zero cheats).",
   "globals": {
     "local_player_ped": "0x0",
     "clock_datetime": "0x0",
@@ -19,5 +19,18 @@
     "pool_elem_size": "0x0",
     "pool_max_count": "0x0",
     "pool_flags": "0x0"
+  },
+  "hooks": {
+    "main_tick_callsite": "0x0",
+    "main_tick_orig_target": "0x0"
+  },
+  "functions": {
+    "get_model_id_from_hash64": "0x0",
+    "request_model_by_id": "0x0",
+    "has_model_loaded": "0x0",
+    "ped_params_ctor": "0x0",
+    "create_ped_direct": "0x0",
+    "add_ped_to_world": "0x0",
+    "ped_teleport": "0x0"
   }
 }

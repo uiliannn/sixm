@@ -42,8 +42,8 @@ fn main() {
         return;
     }
 
-    println!("[ViceBot] Conectado! player_id={}", client.local_player_id());
-    client.send_chat("Salve! Sou o ViceBot (larp-amd 1.1) testando o SixM ao vivo!");
+    println!("[{}] Conectado! player_id={}", bot_name, client.local_player_id());
+    client.send_chat(&format!("Salve! Sou a {} (cs_mandy) testando o SixM M5 ao vivo!", bot_name));
 
     let start = Instant::now();
     let mut cur_x = 0.0f32;
@@ -94,6 +94,7 @@ fn main() {
                 vz: 0.0,
                 health: 100,
                 flags: 1,
+                model_hash: 0x9546_0bfd_b390_7738, // cs_mandy
             });
         }
 

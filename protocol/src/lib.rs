@@ -51,6 +51,7 @@ pub struct PlayerMotion {
     pub vz: f32,
     pub health: u16,
     pub flags: u16,
+    pub model_hash: u64,
 }
 
 impl Default for PlayerMotion {
@@ -59,6 +60,7 @@ impl Default for PlayerMotion {
             x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
             vx: 0.0, vy: 0.0, vz: 0.0,
             health: 100, flags: 0,
+            model_hash: 0,
         }
     }
 }
@@ -198,6 +200,7 @@ fn write_motion(buf: &mut Vec<u8>, m: &PlayerMotion) {
     write_f32(buf, m.vz);
     write_u16(buf, m.health);
     write_u16(buf, m.flags);
+    write_u64(buf, m.model_hash);
 }
 
 fn read_motion(data: &[u8], pos: &mut usize) -> Option<PlayerMotion> {
@@ -211,6 +214,7 @@ fn read_motion(data: &[u8], pos: &mut usize) -> Option<PlayerMotion> {
         vz: read_f32(data, pos)?,
         health: read_u16(data, pos)?,
         flags: read_u16(data, pos)?,
+        model_hash: read_u64(data, pos)?,
     })
 }
 
@@ -402,10 +406,10 @@ mod tests {
             Packet::Welcome { player_id: 7, tick_rate: 20, world_hour: 18, world_minute: 45, weather_id: 2, server_name: "SixM BR".into() },
             Packet::PlayerJoin { player_id: 8, player_name: "Amigo".into() },
             Packet::PlayerLeave { player_id: 8 },
-            Packet::PlayerState { seq: 42, motion: PlayerMotion { x: 100.5, y: -200.25, z: 12.0, heading: 1.57, vx: 1.0, vy: 2.0, vz: 0.0, health: 100, flags: 3 } },
+            Packet::PlayerState { seq: 42, motion: PlayerMotion { x: 100.5, y: -200.25, z: 12.0, heading: 1.57, vx: 1.0, vy: 2.0, vz: 0.0, health: 100, flags: 3, model_hash: 0x95460bfdb3907738 } },
             Packet::WorldSnapshot {
                 server_tick: 999, world_hour: 12, world_minute: 30, weather_id: 1,
-                players: vec![RemotePlayerSnapshot { player_id: 7, motion: PlayerMotion { x: 1.0, y: 2.0, z: 3.0, heading: 0.5, vx: 0.0, vy: 0.0, vz: 0.0, health: 95, flags: 1 } }],
+                players: vec![RemotePlayerSnapshot { player_id: 7, motion: PlayerMotion { x: 1.0, y: 2.0, z: 3.0, heading: 0.5, vx: 0.0, vy: 0.0, vz: 0.0, health: 95, flags: 1, model_hash: 0x95460bfdb3907738 } }],
             },
             Packet::ChatMessage { sender_id: 7, sender_name: "Uilian".into(), text: "salve vice city!".into() },
             Packet::Ping { timestamp_ms: 123456789 },

@@ -8,6 +8,7 @@
 
 mod memory;
 mod overlay;
+mod spawner;
 
 use std::ffi::{c_void, CString};
 use std::fs::OpenOptions;
@@ -281,6 +282,7 @@ fn bootstrap_sixm() {
 
     let mut logged_conn = false;
     let mut logged_kick = false;
+    let mut hook_installed = false;
     while !STOP_FLAG.load(Ordering::Relaxed) {
         let mut kick_code: u16 = 0;
         let mut kick_buf = [0u8; 160];
@@ -347,17 +349,39 @@ fn bootstrap_sixm() {
             }
             bridge.apply_world_clock(h, m);
 
-            // M4: Atualiza camera 3D (para nametags) e movimenta avatares remotos no pool de peds
+            // M5: Instala hook limpo em main_tick_callsite assim que title_image_base estiver pronto
+            if !hook_installed && bridge.profile.has_spawner() {
+                let tb = bridge.title_base();
+                if tb != 0 {
+                    match spawner::try_install_main_tick_hook(tb, &bridge.profile) {
+                        Ok(()) => {
+                            hook_installed = true;
+                            log_line(
+                                &log_path,
+                                &format!("[SixM-M5] Hook main_tick instalado em title_base=0x{:x} (spawner remoto ativo).", tb),
+                            );
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+
+            // M4/M5: Atualiza camera 3D (para nametags) e movimenta/spawna avatares remotos na main thread
             let cam = bridge.read_camera();
             let mut remotes = [sixm_client::SixMRemotePlayer {
                 player_id: 0,
                 x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
                 vx: 0.0, vy: 0.0, vz: 0.0,
-                health: 100, flags: 0,
+                health: 100, flags: 0, model_hash: 0,
                 name: [0; 32],
             }; 32];
             let rcount = unsafe { sixm_client::sixm_get_remote_players(remotes.as_mut_ptr(), 32) } as usize;
-            let synced_avatars = bridge.sync_remote_avatars(&remotes[..rcount]);
+            let synced_avatars = if hook_installed {
+                spawner::update_remote_targets(&remotes[..rcount]);
+                spawner::spawned_avatar_count()
+            } else {
+                bridge.sync_remote_avatars(&remotes[..rcount])
+            };
 
             if let Ok(mut st) = overlay_state.lock() {
                 st.camera = cam;

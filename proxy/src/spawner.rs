@@ -1,0 +1,340 @@
+//! SixM M5 Main-Thread Remote Ped Spawner & Mover (Zero Cheats)
+//!
+//! - Instala um hook limpo e auto-validado em `main_tick_callsite` (5-byte `E8 rel32`).
+//! - Na main simulation thread da engine RAGE:
+//!   1. Faz stream do `model_hash` de cada jogador remoto (`request_model_by_id` + `has_model_loaded`).
+//!   2. Spawna o ped real (`ped_params_ctor` + `create_ped_direct` + `add_ped_to_world`).
+//!   3. Move o ped suavemente via `CPed::TeleportInner` (sem snap-back de fisica/portais).
+//! - Nunca mexe no jogador local (zero godmode, zero armas, zero dinheiro, zero trapaça).
+
+#![allow(non_snake_case)]
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use sixm_client::SixMRemotePlayer;
+
+use crate::memory::{is_readable, RvaProfile};
+
+const MEM_COMMIT: u32 = 0x1000;
+const MEM_RESERVE: u32 = 0x2000;
+const MEM_RELEASE: u32 = 0x8000;
+const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+
+const DEFAULT_REMOTE_MODEL_HASH: u64 = 0x9546_0bfd_b390_7738; // cs_mandy fallback
+
+#[repr(C, align(16))]
+struct Vec4A([f32; 4]);
+
+#[repr(C, align(16))]
+struct Mat44([f32; 16]);
+
+#[repr(C, align(16))]
+struct PedCreationParams {
+    raw: [u8; 256],
+}
+
+impl Default for PedCreationParams {
+    fn default() -> Self {
+        Self { raw: [0u8; 256] }
+    }
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn VirtualAlloc(lpAddress: *mut c_void, dwSize: usize, flAllocationType: u32, flProtect: u32) -> *mut c_void;
+    fn VirtualFree(lpAddress: *mut c_void, dwSize: usize, dwFreeType: u32) -> i32;
+    fn VirtualProtect(lpAddress: *mut c_void, dwSize: usize, flNewProtect: u32, lpflOldProtect: *mut u32) -> i32;
+    fn FlushInstructionCache(hProcess: *mut c_void, lpBaseAddress: *const c_void, dwSize: usize) -> i32;
+    fn GetCurrentProcess() -> *mut c_void;
+}
+
+struct PendingSpawn {
+    model_hash: u64,
+    model_id: u32,
+    token: u32,
+    retries: u32,
+}
+
+struct SpawnerState {
+    base: usize,
+    rvas: RvaProfile,
+    latest_remotes: Vec<SixMRemotePlayer>,
+    spawned: HashMap<u32, u64>,
+    pending: HashMap<u32, PendingSpawn>,
+}
+
+static STATE: OnceLock<Mutex<SpawnerState>> = OnceLock::new();
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+static IN_TICK: AtomicBool = AtomicBool::new(false);
+static SPAWNED_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn spawned_avatar_count() -> usize {
+    SPAWNED_COUNT.load(Ordering::Relaxed)
+}
+
+pub fn update_remote_targets(remotes: &[SixMRemotePlayer]) {
+    if let Some(lock) = STATE.get() {
+        if let Ok(mut st) = lock.lock() {
+            st.latest_remotes.clear();
+            st.latest_remotes.extend_from_slice(remotes);
+        }
+    }
+}
+
+fn alloc_near(target: usize) -> Option<*mut u8> {
+    let step: usize = 0x10000;
+    for i in 1..4096usize {
+        let delta = i * step;
+        for cand in [target.wrapping_sub(delta), target.wrapping_add(delta)] {
+            if cand < 0x10000 {
+                continue;
+            }
+            let diff = (cand as isize).wrapping_sub((target + 5) as isize);
+            if i32::try_from(diff).is_err() {
+                continue;
+            }
+            let p = unsafe {
+                VirtualAlloc(
+                    cand as *mut c_void,
+                    4096,
+                    MEM_COMMIT | MEM_RESERVE,
+                    PAGE_EXECUTE_READWRITE,
+                )
+            };
+            if !p.is_null() {
+                let d2 = (p as isize).wrapping_sub((target + 5) as isize);
+                if i32::try_from(d2).is_ok() {
+                    return Some(p as *mut u8);
+                }
+                unsafe {
+                    VirtualFree(p, 0, MEM_RELEASE);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn write_stub(dst: *mut u8, orig_target: usize, callback: usize) {
+    let mut code = [0u8; 33];
+    code[0..4].copy_from_slice(&[0x48, 0x83, 0xEC, 0x28]); // sub rsp, 0x28
+    code[4..6].copy_from_slice(&[0x48, 0xB8]); // mov rax, orig_target
+    code[6..14].copy_from_slice(&(orig_target as u64).to_le_bytes());
+    code[14..16].copy_from_slice(&[0xFF, 0xD0]); // call rax
+    code[16..18].copy_from_slice(&[0x48, 0xB8]); // mov rax, callback
+    code[18..26].copy_from_slice(&(callback as u64).to_le_bytes());
+    code[26..28].copy_from_slice(&[0xFF, 0xD0]); // call rax
+    code[28..32].copy_from_slice(&[0x48, 0x83, 0xC4, 0x28]); // add rsp, 0x28
+    code[32] = 0xC3; // ret
+    unsafe {
+        std::ptr::copy_nonoverlapping(code.as_ptr(), dst, code.len());
+        FlushInstructionCache(GetCurrentProcess(), dst.cast(), code.len());
+    }
+}
+
+pub fn try_install_main_tick_hook(base: usize, rvas: &RvaProfile) -> Result<(), &'static str> {
+    if INSTALLED.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    if base == 0 || !rvas.has_spawner() {
+        return Err("RVAs de main_tick/spawner nao configurados");
+    }
+
+    let callsite = base.checked_add(rvas.main_tick_callsite).ok_or("overflow")?;
+    let expected = base.checked_add(rvas.main_tick_orig_target).ok_or("overflow")?;
+
+    if !is_readable(callsite, 5) {
+        return Err("callsite ilegivel");
+    }
+    let opcode = unsafe { std::ptr::read_unaligned(callsite as *const u8) };
+    if opcode != 0xE8 {
+        return Err("callsite nao e CALL rel32 (0xE8)");
+    }
+    let orig_rel32 = unsafe { std::ptr::read_unaligned((callsite + 1) as *const i32) };
+    let actual_target = ((callsite + 5) as isize + orig_rel32 as isize) as usize;
+    if actual_target != expected {
+        return Err("destino do callsite nao bate com sixm-rvas.json");
+    }
+
+    let _ = STATE.set(Mutex::new(SpawnerState {
+        base,
+        rvas: rvas.clone(),
+        latest_remotes: Vec::new(),
+        spawned: HashMap::new(),
+        pending: HashMap::new(),
+    }));
+
+    let stub = alloc_near(callsite).ok_or("falha ao alocar stub RWX proximo")?;
+    write_stub(stub, expected, sixm_main_tick_cb as *const () as usize);
+
+    let new_rel = (stub as isize) - ((callsite + 5) as isize);
+    let new_rel32 = i32::try_from(new_rel).map_err(|_| "stub fora do alcance rel32")?;
+
+    unsafe {
+        let mut old_prot = 0u32;
+        if VirtualProtect(callsite as *mut c_void, 5, PAGE_EXECUTE_READWRITE, &mut old_prot) == 0 {
+            VirtualFree(stub.cast(), 0, MEM_RELEASE);
+            return Err("VirtualProtect falhou");
+        }
+        std::ptr::write_unaligned((callsite + 1) as *mut i32, new_rel32);
+        FlushInstructionCache(GetCurrentProcess(), callsite as *const c_void, 5);
+        let mut _tmp = 0u32;
+        VirtualProtect(callsite as *mut c_void, 5, old_prot, &mut _tmp);
+    }
+
+    INSTALLED.store(true, Ordering::Release);
+    Ok(())
+}
+
+extern "system" fn sixm_main_tick_cb() {
+    if IN_TICK.swap(true, Ordering::Acquire) {
+        return;
+    }
+    if let Some(lock) = STATE.get() {
+        if let Ok(mut st) = lock.try_lock() {
+            step_remote_peds(&mut st);
+        }
+    }
+    IN_TICK.store(false, Ordering::Release);
+}
+
+fn resolve_model_id(base: usize, rvas: &RvaProfile, hash64: u64) -> u32 {
+    if rvas.fn_get_model_id_from_hash64 == 0 || hash64 == 0 {
+        return 0x3F_FFFF;
+    }
+    let get_id: extern "system" fn(u64, *mut u32, u32) =
+        unsafe { std::mem::transmute(base + rvas.fn_get_model_id_from_hash64) };
+    let mut mid: u32 = 0x3F_FFFF;
+    get_id(hash64, &mut mid, 0);
+    if (mid & 0x3F_FFFF) == 0x3F_FFFF {
+        get_id(hash64, &mut mid, 1);
+    }
+    mid
+}
+
+fn spawn_ped_at(base: usize, rvas: &RvaProfile, model_id: u32, pos: [f32; 3], heading: f32) -> u64 {
+    let s = heading.sin();
+    let c = heading.cos();
+    let mat = Mat44([
+        c, s, 0.0, 0.0,
+        -s, c, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        pos[0], pos[1], pos[2] + 0.15, 0.0,
+    ]);
+    let mut params = PedCreationParams::default();
+    let ctor: extern "system" fn(*mut PedCreationParams, *const u32, *const Mat44) -> *mut u8 =
+        unsafe { std::mem::transmute(base + rvas.fn_ped_params_ctor) };
+    let _ = ctor(&mut params, &model_id, &mat);
+    params.raw[0x00..0x02].copy_from_slice(&1u16.to_le_bytes());
+    params.raw[0x04..0x08].copy_from_slice(&7u32.to_le_bytes());
+    params.raw[0x08..0x0a].copy_from_slice(&6u16.to_le_bytes());
+    params.raw[0x60] = 0;
+    params.raw[0x64] = 1;
+    params.raw[0x69] = 1;
+
+    let create: extern "system" fn(*mut PedCreationParams) -> u64 =
+        unsafe { std::mem::transmute(base + rvas.fn_create_ped_direct) };
+    let new_ped = create(&mut params);
+    if new_ped < 0x10000 {
+        return 0;
+    }
+
+    let add_world: extern "system" fn(u64, u32, u32, u32, u64, u8) =
+        unsafe { std::mem::transmute(base + rvas.fn_add_ped_to_world) };
+    add_world(new_ped, 0, 0, 0, 0, 0);
+    new_ped
+}
+
+fn teleport_ped(base: usize, rvas: &RvaProfile, ped: u64, pos: [f32; 3], heading: f32) {
+    if ped < 0x10000 || rvas.fn_ped_teleport == 0 {
+        return;
+    }
+    let wp = Vec4A([pos[0], pos[1], pos[2], 0.0]);
+    let ped_tp: extern "system" fn(u64, *const Vec4A, f32, u8, u8, u8, u8) =
+        unsafe { std::mem::transmute(base + rvas.fn_ped_teleport) };
+    ped_tp(ped, &wp, heading, 1, 1, 1, 1);
+}
+
+fn step_remote_peds(st: &mut SpawnerState) {
+    let base = st.base;
+    let rvas = st.rvas.clone();
+    let remotes = st.latest_remotes.clone();
+
+    let active_ids: HashSet<u32> = remotes.iter().map(|r| r.player_id).collect();
+    st.spawned.retain(|id, _| active_ids.contains(id));
+    st.pending.retain(|id, _| active_ids.contains(id));
+
+    for rp in &remotes {
+        if !(rp.x.is_finite() && rp.y.is_finite() && rp.z.is_finite()) {
+            continue;
+        }
+        if rp.x == 0.0 && rp.y == 0.0 && rp.z == 0.0 {
+            continue;
+        }
+
+        // Ja spawnado: move suavemente com CPed::TeleportInner (zero snap-back!)
+        if let Some(&ped) = st.spawned.get(&rp.player_id) {
+            teleport_ped(base, &rvas, ped, [rp.x, rp.y, rp.z], rp.heading);
+            continue;
+        }
+
+        // Em streaming: checa se o modelo terminou de carregar
+        if let Some(pend) = st.pending.get_mut(&rp.player_id) {
+            let has_loaded: extern "system" fn(*const u32) -> u8 =
+                unsafe { std::mem::transmute(base + rvas.fn_has_model_loaded) };
+            if has_loaded(&pend.token) != 0 {
+                let mid = pend.model_id;
+                let ped = spawn_ped_at(base, &rvas, mid, [rp.x, rp.y, rp.z], rp.heading);
+                st.pending.remove(&rp.player_id);
+                if ped >= 0x10000 {
+                    st.spawned.insert(rp.player_id, ped);
+                }
+            } else if pend.retries == 0 {
+                st.pending.remove(&rp.player_id);
+            } else {
+                pend.retries -= 1;
+            }
+            continue;
+        }
+
+        // Inicia streaming do modelo do jogador remoto (padrao cs_mandy se 0)
+        let hash64 = if rp.model_hash != 0 {
+            rp.model_hash
+        } else {
+            DEFAULT_REMOTE_MODEL_HASH
+        };
+        let model_id = resolve_model_id(base, &rvas, hash64);
+        if (model_id & 0x3F_FFFF) == 0x3F_FFFF {
+            continue;
+        }
+
+        let mut token: u32 = 0;
+        let req: extern "system" fn(*mut u32, u32) -> *mut u32 =
+            unsafe { std::mem::transmute(base + rvas.fn_request_model_by_id) };
+        req(&mut token, model_id);
+
+        let has_loaded: extern "system" fn(*const u32) -> u8 =
+            unsafe { std::mem::transmute(base + rvas.fn_has_model_loaded) };
+        if has_loaded(&token) != 0 {
+            let ped = spawn_ped_at(base, &rvas, model_id, [rp.x, rp.y, rp.z], rp.heading);
+            if ped >= 0x10000 {
+                st.spawned.insert(rp.player_id, ped);
+            }
+        } else {
+            st.pending.insert(
+                rp.player_id,
+                PendingSpawn {
+                    model_hash: hash64,
+                    model_id,
+                    token,
+                    retries: 240,
+                },
+            );
+        }
+    }
+
+    SPAWNED_COUNT.store(st.spawned.len(), Ordering::Relaxed);
+}

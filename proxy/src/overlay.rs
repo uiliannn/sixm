@@ -366,7 +366,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             player_id: 0,
             x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
             vx: 0.0, vy: 0.0, vz: 0.0,
-            health: 100, flags: 0,
+            health: 100, flags: 0, model_hash: 0,
             name: [0; 32],
         }; 32];
         let remote_count = if connected {
