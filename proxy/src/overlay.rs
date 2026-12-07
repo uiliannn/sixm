@@ -1,13 +1,15 @@
-//! SixM Fork-Agnostic In-Game HUD Overlay (Chat `T` + Player List `Tab` + Status/AC Pill)
+//! SixM Fork-Agnostic In-Game HUD Overlay (Chat `Y` + Player List `F3` + HUD `F4` + Status/AC Pill)
 //!
-//! - Renderer-agnostic (funciona sobre DX12, DLSS, FSR, FrameGen e qualquer fork sem hooks invasivos).
-//! - Double-buffered GDI com janela Win32 layered/transparente sincronizada ao HWND do jogo.
-//! - Zero cheats: exibe apenas status SixM/AC, chat multiplayer e lista de jogadores conectados.
+//! - Renderer-agnostic (funciona sobre DX12, DLSS, FSR, FrameGen, borderless e qualquer fork).
+//! - Usa `UpdateLayeredWindow` (per-pixel alpha DIB 32-bit `ULW_ALPHA`) — superficie DWM de primeira
+//!   classe no Windows 10/11, imune a drops de colorkey sobre DX12 Flip / Borderless.
+//! - Zero cheats: exibe apenas status SixM/AC, nametags 3D, chat multiplayer e lista de jogadores.
 
 #![allow(non_snake_case, non_camel_case_types)]
 
 use std::collections::VecDeque;
 use std::ffi::{c_void, CStr, CString};
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -35,22 +37,25 @@ const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const WS_EX_LAYERED: u32 = 0x0008_0000;
 const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+const GWL_EXSTYLE: i32 = -20;
 
-const LWA_COLORKEY: u32 = 0x0000_0001;
-const LWA_ALPHA: u32 = 0x0000_0002;
 const SW_SHOWNOACTIVATE: i32 = 4;
 const SW_HIDE: i32 = 0;
+const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_SHOWWINDOW: u32 = 0x0040;
+const SWP_NOOWNERZORDER: u32 = 0x0200;
 const HWND_TOPMOST: HWND = -1isize as HWND;
 
-const WM_PAINT: u32 = 0x000F;
 const WM_DESTROY: u32 = 0x0002;
-const WM_TIMER: u32 = 0x0113;
-
 const PM_REMOVE: u32 = 0x0001;
 const TRANSPARENT_BK: i32 = 1;
-const SRCCOPY: u32 = 0x00CC_0020;
+const BI_RGB: u32 = 0;
+const DIB_RGB_COLORS: u32 = 0;
+const AC_SRC_OVER: u8 = 0x00;
+const AC_SRC_ALPHA: u8 = 0x01;
+const ULW_ALPHA: u32 = 0x0000_0002;
 
 const VK_F3: i32 = 0x72;
 const VK_F4: i32 = 0x73;
@@ -62,14 +67,14 @@ const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
 const VK_MENU: i32 = 0x12;
 
-const COLOR_KEY: u32 = 0x00FF_00FF; // Magenta colorkey (transparente)
+const COLOR_KEY: u32 = 0x00FF_00FF; // Magenta sentinela (convertido para alpha=0 antes do UpdateLayeredWindow)
 
 const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
 
 #[repr(C)]
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct RECT {
     left: i32,
     top: i32,
@@ -78,9 +83,46 @@ struct RECT {
 }
 
 #[repr(C)]
+#[derive(Default, Clone, Copy)]
 struct POINT {
     x: i32,
     y: i32,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct SIZE {
+    cx: i32,
+    cy: i32,
+}
+
+#[repr(C)]
+struct BLENDFUNCTION {
+    BlendOp: u8,
+    BlendFlags: u8,
+    SourceConstantAlpha: u8,
+    AlphaFormat: u8,
+}
+
+#[repr(C)]
+struct BITMAPINFOHEADER {
+    biSize: u32,
+    biWidth: i32,
+    biHeight: i32,
+    biPlanes: u16,
+    biBitCount: u16,
+    biCompression: u32,
+    biSizeImage: u32,
+    biXPelsPerMeter: i32,
+    biYPelsPerMeter: i32,
+    biClrUsed: u32,
+    biClrImportant: u32,
+}
+
+#[repr(C)]
+struct BITMAPINFO {
+    bmiHeader: BITMAPINFOHEADER,
+    bmiColors: [u32; 1],
 }
 
 #[repr(C)]
@@ -110,16 +152,6 @@ struct WNDCLASSEXA {
     hIconSm: *mut c_void,
 }
 
-#[repr(C)]
-struct PAINTSTRUCT {
-    hdc: HDC,
-    fErase: BOOL,
-    rcPaint: RECT,
-    fRestore: BOOL,
-    fIncUpdate: BOOL,
-    rgbReserved: [u8; 32],
-}
-
 #[link(name = "user32")]
 extern "system" {
     fn RegisterClassExA(wc: *const WNDCLASSEXA) -> u16;
@@ -138,9 +170,20 @@ extern "system" {
         lpParam: *mut c_void,
     ) -> HWND;
     fn DefWindowProcA(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
-    fn SetLayeredWindowAttributes(hwnd: HWND, crKey: u32, bAlpha: u8, dwFlags: u32) -> BOOL;
+    fn UpdateLayeredWindow(
+        hwnd: HWND,
+        hdcDst: HDC,
+        pptDst: *const POINT,
+        psize: *const SIZE,
+        hdcSrc: HDC,
+        pptSrc: *const POINT,
+        crKey: u32,
+        pblend: *const BLENDFUNCTION,
+        dwFlags: u32,
+    ) -> BOOL;
     fn ShowWindow(hwnd: HWND, nCmdShow: i32) -> BOOL;
     fn SetWindowPos(hwnd: HWND, insertAfter: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> BOOL;
+    fn GetWindowLongA(hwnd: HWND, nIndex: i32) -> i32;
     fn GetForegroundWindow() -> HWND;
     fn GetWindowThreadProcessId(hwnd: HWND, lpdwProcessId: *mut u32) -> u32;
     fn GetClassNameA(hwnd: HWND, lpClassName: *mut u8, nMaxCount: i32) -> i32;
@@ -150,9 +193,8 @@ extern "system" {
     fn PeekMessageA(lpMsg: *mut MSG, hwnd: HWND, min: u32, max: u32, remove: u32) -> BOOL;
     fn TranslateMessage(lpMsg: *const MSG) -> BOOL;
     fn DispatchMessageA(lpMsg: *const MSG) -> LRESULT;
-    fn InvalidateRect(hwnd: HWND, lpRect: *const RECT, bErase: BOOL) -> BOOL;
-    fn BeginPaint(hwnd: HWND, lpPaint: *mut PAINTSTRUCT) -> HDC;
-    fn EndPaint(hwnd: HWND, lpPaint: *const PAINTSTRUCT) -> BOOL;
+    fn GetDC(hwnd: HWND) -> HDC;
+    fn ReleaseDC(hwnd: HWND, hdc: HDC) -> i32;
     fn FillRect(hdc: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
     fn DrawTextW(hdc: HDC, lpchText: *const u16, cchText: i32, lprc: *mut RECT, format: u32) -> i32;
     fn GetAsyncKeyState(vKey: i32) -> i16;
@@ -165,7 +207,6 @@ extern "system" {
         cchBuff: i32,
         wFlags: u32,
     ) -> i32;
-    fn SetTimer(hwnd: HWND, nIDEvent: usize, uElapse: u32, lpTimerFunc: *const c_void) -> usize;
     fn DestroyWindow(hwnd: HWND) -> BOOL;
 }
 
@@ -173,10 +214,17 @@ extern "system" {
 extern "system" {
     fn CreateCompatibleDC(hdc: HDC) -> HDC;
     fn DeleteDC(hdc: HDC) -> BOOL;
-    fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HBITMAP;
+    fn CreateDIBSection(
+        hdc: HDC,
+        lpbmi: *const BITMAPINFO,
+        usage: u32,
+        ppvBits: *mut *mut c_void,
+        hSection: *mut c_void,
+        offset: u32,
+    ) -> HBITMAP;
     fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
     fn DeleteObject(ho: HGDIOBJ) -> BOOL;
-    fn BitBlt(hdc: HDC, x: i32, y: i32, cx: i32, cy: i32, src: HDC, x1: i32, y1: i32, rop: u32) -> BOOL;
+    fn GdiFlush() -> BOOL;
     fn CreateSolidBrush(color: u32) -> HBRUSH;
     fn CreatePen(iStyle: i32, cWidth: i32, color: u32) -> HPEN;
     fn RoundRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32, w: i32, h: i32) -> BOOL;
@@ -194,6 +242,21 @@ extern "system" {
 extern "system" {
     fn GetModuleHandleA(lpModuleName: *const u8) -> HINSTANCE;
     fn GetCurrentProcessId() -> u32;
+    fn GetLastError() -> u32;
+}
+
+fn hud_log(msg: &str) {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("sixm_runtime.log"))
+            {
+                let _ = writeln!(f, "[SixM-HUD] {}", msg);
+            }
+        }
+    }
 }
 
 pub struct ChatLine {
@@ -249,8 +312,6 @@ impl OverlayShared {
     }
 }
 
-static OVERLAY_PTR: std::sync::OnceLock<Arc<Mutex<OverlayShared>>> = std::sync::OnceLock::new();
-
 struct EnumCtx {
     pid: u32,
     exclude: HWND,
@@ -261,7 +322,9 @@ struct EnumCtx {
 unsafe fn is_console_window(hwnd: HWND) -> bool {
     let mut cls = [0u8; 64];
     let n = GetClassNameA(hwnd, cls.as_mut_ptr(), cls.len() as i32) as usize;
-    if n == 0 { return false; }
+    if n == 0 {
+        return false;
+    }
     let s = std::str::from_utf8(&cls[..n]).unwrap_or("");
     s.eq_ignore_ascii_case("ConsoleWindowClass") || s.eq_ignore_ascii_case("PseudoConsoleWindow")
 }
@@ -289,7 +352,6 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 unsafe fn find_game_window(exclude: HWND) -> HWND {
-    // Primeiro tenta a janela em foco se pertencer ao nosso processo (e nao for console)
     let fg = GetForegroundWindow();
     if !fg.is_null() && fg != exclude && !is_console_window(fg) {
         let mut pid = 0u32;
@@ -298,7 +360,6 @@ unsafe fn find_game_window(exclude: HWND) -> HWND {
             return fg;
         }
     }
-    // Senao escolhe a maior janela visivel do processo (ignorando ConsoleWindowClass)
     let mut ctx = EnumCtx {
         pid: GetCurrentProcessId(),
         exclude,
@@ -325,20 +386,79 @@ unsafe fn draw_text_line(hdc: HDC, text: &str, l: i32, t: i32, r: i32, b: i32, c
     SetTextColor(hdc, color);
     let mut rc = RECT { left: l, top: t, right: r, bottom: b };
     let wide: Vec<u16> = text.encode_utf16().collect();
-    DrawTextW(hdc, wide.as_ptr(), wide.len() as i32, &mut rc, 0x0000_0020 | 0x0000_0004); // DT_SINGLELINE | DT_VCENTER
+    DrawTextW(hdc, wide.as_ptr(), wide.len() as i32, &mut rc, 0x0000_0020 | 0x0000_0004);
 }
 
-unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
-    let mut rc = RECT::default();
-    GetWindowRect(hwnd, &mut rc);
-    let w = (rc.right - rc.left).max(1);
-    let h = (rc.bottom - rc.top).max(1);
+struct DibSurface {
+    mem_dc: HDC,
+    bmp: HBITMAP,
+    old_bmp: HGDIOBJ,
+    bits: *mut u32,
+    w: i32,
+    h: i32,
+}
 
-    let mem_dc = CreateCompatibleDC(hdc);
-    let bmp = CreateCompatibleBitmap(hdc, w, h);
-    let old_bmp = SelectObject(mem_dc, bmp);
+impl DibSurface {
+    unsafe fn new(screen_dc: HDC, w: i32, h: i32) -> Option<Self> {
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.is_null() {
+            return None;
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h, // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [0],
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(mem_dc);
+            return None;
+        }
+        let old_bmp = SelectObject(mem_dc, bmp);
+        Some(Self {
+            mem_dc,
+            bmp,
+            old_bmp,
+            bits: bits as *mut u32,
+            w,
+            h,
+        })
+    }
 
-    // Fundo magenta transparente (colorkey)
+    unsafe fn destroy(self) {
+        SelectObject(self.mem_dc, self.old_bmp);
+        DeleteObject(self.bmp);
+        DeleteDC(self.mem_dc);
+    }
+}
+
+unsafe fn render_layered_hud(
+    hwnd: HWND,
+    screen_dc: HDC,
+    surf: &DibSurface,
+    x: i32,
+    y: i32,
+    shared: &OverlayShared,
+    font: HFONT,
+    logged_ulw_err: &mut bool,
+) {
+    let w = surf.w;
+    let h = surf.h;
+    let mem_dc = surf.mem_dc;
+
+    // Preenche com sentinela magenta (0x00FF00FF)
     let key_brush = CreateSolidBrush(COLOR_KEY);
     let full = RECT { left: 0, top: 0, right: w, bottom: h };
     FillRect(mem_dc, &full, key_brush);
@@ -346,9 +466,6 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
 
     if shared.visible {
         SetBkMode(mem_dc, TRANSPARENT_BK);
-        let font = CreateFontA(
-            16, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, b"Segoe UI\0".as_ptr(),
-        );
         let old_font = SelectObject(mem_dc, font);
 
         let connected = sixm_client::sixm_is_connected() == 1;
@@ -359,7 +476,6 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
         let mut ww = 0u8;
         sixm_client::sixm_get_world_state(&mut wh, &mut wm, &mut ww);
 
-        // 0. M4: 3D Nametags flutuantes sobre cada jogador remoto (projetados pela camera 3D)
         let mut remotes = [sixm_client::SixMRemotePlayer {
             player_id: 0,
             x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
@@ -373,6 +489,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             0
         };
 
+        // 0. 3D Nametags
         if connected && remote_count > 0 {
             if let Some(cam) = shared.camera {
                 for rp in remotes.iter().take(remote_count) {
@@ -407,7 +524,6 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
                         draw_panel(mem_dc, tx, ty, tx + tag_w, ty + tag_h, rgb(14, 16, 28), rgb(0, 225, 255));
                         draw_text_line(mem_dc, &tag, tx + 8, ty + 2, tx + tag_w - 8, ty + 20, rgb(245, 248, 255));
 
-                        // Mini barra de HP
                         let hp_pct = (rp.health.min(100) as f32) / 100.0;
                         let bar_w = tag_w - 16;
                         let fill_w = ((bar_w as f32) * hp_pct) as i32;
@@ -426,7 +542,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             }
         }
 
-        // 1. Top-center Status & Anti-Cheat Pill (nao sobrepoe o monitor de FPS no canto superior esquerdo)
+        // 1. Top-center Status & Anti-Cheat Pill
         let (pill_text, pill_border, pill_color) = if let Some(ref kick) = shared.kick_banner {
             (format!("SixM-AC KICK: {}", kick), rgb(255, 70, 90), rgb(255, 130, 140))
         } else if connected {
@@ -455,12 +571,12 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             )
         };
 
-        let pill_w = 660.min(w - 32);
+        let pill_w = 680.min(w - 32);
         let pill_x = ((w - pill_w) / 2).max(16);
         draw_panel(mem_dc, pill_x, 12, pill_x + pill_w, 42, rgb(14, 16, 26), pill_border);
         draw_text_line(mem_dc, &pill_text, pill_x + 14, 14, pill_x + pill_w - 10, 40, pill_color);
 
-        // 2. Bottom-center Chat Feed + Input (`T`) — nunca sobrepoe o minimapa no canto esquerdo
+        // 2. Bottom-center Chat Feed + Input (`Y`)
         let recent_count = shared
             .chat_lines
             .iter()
@@ -477,7 +593,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
 
             draw_panel(mem_dc, box_x, top, box_x + box_w, top + box_h, rgb(12, 14, 24), rgb(0, 200, 255));
 
-            let mut y = top + 8;
+            let mut cy = top + 8;
             for line in shared
                 .chat_lines
                 .iter()
@@ -489,8 +605,8 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
                 .rev()
             {
                 let msg = format!("[{}] {}", line.sender, line.text);
-                draw_text_line(mem_dc, &msg, box_x + 12, y, box_x + box_w - 12, y + 20, rgb(235, 240, 250));
-                y += 22;
+                draw_text_line(mem_dc, &msg, box_x + 12, cy, box_x + box_w - 12, cy + 20, rgb(235, 240, 250));
+                cy += 22;
             }
 
             if shared.chat_open {
@@ -501,10 +617,10 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             }
         }
 
-        // 3. Center-top Player List (`Tab`)
+        // 3. Center-top Player List (`F3`)
         if shared.tab_held && connected {
             let count = remote_count;
-            let tbl_w = 540.min(w - 40);
+            let tbl_w = 560.min(w - 40);
             let tbl_x = (w - tbl_w) / 2;
             let tbl_y = 70;
             let row_h = 24;
@@ -550,16 +666,54 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
         }
 
         SelectObject(mem_dc, old_font);
-        DeleteObject(font);
     }
 
-    BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-    SelectObject(mem_dc, old_bmp);
-    DeleteObject(bmp);
-    DeleteDC(mem_dc);
+    GdiFlush();
+
+    // Converte sentinela magenta -> alpha=0 e pixels desenhados -> alpha=255 (premultiplied ARGB)
+    let total = (w as usize) * (h as usize);
+    let slice = std::slice::from_raw_parts_mut(surf.bits, total);
+    for px in slice.iter_mut() {
+        let rgb24 = *px & 0x00FF_FFFF;
+        if rgb24 == COLOR_KEY {
+            *px = 0x0000_0000;
+        } else {
+            *px = rgb24 | 0xFF00_0000;
+        }
+    }
+
+    let pt_dst = POINT { x, y };
+    let sz = SIZE { cx: w, cy: h };
+    let pt_src = POINT { x: 0, y: 0 };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER,
+        BlendFlags: 0,
+        SourceConstantAlpha: 235,
+        AlphaFormat: AC_SRC_ALPHA,
+    };
+
+    let ok = UpdateLayeredWindow(
+        hwnd,
+        screen_dc,
+        &pt_dst,
+        &sz,
+        mem_dc,
+        &pt_src,
+        0,
+        &blend,
+        ULW_ALPHA,
+    );
+    if ok == 0 && !*logged_ulw_err {
+        *logged_ulw_err = true;
+        hud_log(&format!("UpdateLayeredWindow falhou err={}", GetLastError()));
+    }
 }
 
-unsafe fn poll_keyboard_input(hwnd: HWND, shared: &Arc<Mutex<OverlayShared>>, prev_keys: &mut [bool; 256]) {
+unsafe fn poll_keyboard_input(
+    shared: &Arc<Mutex<OverlayShared>>,
+    prev_keys: &mut [bool; 256],
+    key_logs: &mut u32,
+) -> bool {
     let mut curr = [false; 256];
     for vk in 8..255usize {
         curr[vk] = (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0;
@@ -570,27 +724,35 @@ unsafe fn poll_keyboard_input(hwnd: HWND, shared: &Arc<Mutex<OverlayShared>>, pr
         c[idx] && !p[idx]
     };
 
+    let mut dirty = false;
     if let Ok(mut st) = shared.lock() {
-        let mut dirty = false;
-
-        // F4: mostrar/ocultar HUD (zero conflito com F9/F10 do VTBR)
         if edge(VK_F4, &curr, prev_keys) {
             st.visible = !st.visible;
             dirty = true;
+            if *key_logs < 6 {
+                *key_logs += 1;
+                hud_log(&format!("Tecla F4 -> visible={}", st.visible));
+            }
         }
 
-        // F3: toggle lista de jogadores (zero conflito com Tab/F6/F9/F10)
         if edge(VK_F3, &curr, prev_keys) && !st.chat_open {
             st.tab_held = !st.tab_held;
             dirty = true;
+            if *key_logs < 6 {
+                *key_logs += 1;
+                hud_log(&format!("Tecla F3 -> players_open={}", st.tab_held));
+            }
         }
 
         if !st.chat_open {
-            // Y: abrir chat SixM (zero conflito com T Telefone)
             if edge(VK_Y, &curr, prev_keys) && !curr[VK_CONTROL as usize] && !curr[VK_MENU as usize] {
                 st.chat_open = true;
                 st.chat_input.clear();
                 dirty = true;
+                if *key_logs < 6 {
+                    *key_logs += 1;
+                    hud_log("Tecla Y -> chat_open=true");
+                }
             }
         } else {
             if edge(VK_ESCAPE, &curr, prev_keys) {
@@ -633,40 +795,20 @@ unsafe fn poll_keyboard_input(hwnd: HWND, shared: &Arc<Mutex<OverlayShared>>, pr
                 }
             }
         }
-
-        if dirty {
-            InvalidateRect(hwnd, std::ptr::null(), 0);
-        }
     }
 
     *prev_keys = curr;
+    dirty
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT {
     match msg {
-        WM_PAINT => {
-            let mut ps: PAINTSTRUCT = std::mem::zeroed();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            if let Some(lock) = OVERLAY_PTR.get() {
-                if let Ok(st) = lock.lock() {
-                    paint_hud(hwnd, hdc, &st);
-                }
-            }
-            EndPaint(hwnd, &ps);
-            0
-        }
-        WM_TIMER => {
-            InvalidateRect(hwnd, std::ptr::null(), 0);
-            0
-        }
         WM_DESTROY => 0,
         _ => DefWindowProcA(hwnd, msg, wParam, lParam),
     }
 }
 
 pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBool) {
-    let _ = OVERLAY_PTR.set(Arc::clone(&shared));
-
     std::thread::spawn(move || unsafe {
         let hinst = GetModuleHandleA(std::ptr::null());
         let cls = b"SixMHudOverlayClass\0";
@@ -701,19 +843,26 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
             std::ptr::null_mut(),
         );
         if hwnd.is_null() {
+            hud_log(&format!("CreateWindowExA falhou err={}", GetLastError()));
             return;
         }
-
-        SetLayeredWindowAttributes(hwnd, COLOR_KEY, 255, LWA_COLORKEY);
-        SetTimer(hwnd, 1, 50, std::ptr::null());
 
         if let Ok(mut st) = shared.lock() {
             st.overlay_hwnd = hwnd as usize;
         }
 
+        let screen_dc = GetDC(std::ptr::null_mut());
+        let font = CreateFontA(
+            16, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 3, 0, b"Segoe UI\0".as_ptr(), // NONANTIALIASED_QUALITY (3) p/ borda limpa
+        );
+
+        let mut surface: Option<DibSurface> = None;
         let mut shown = false;
-        let mut logged_bind = false;
+        let mut last_rect = RECT::default();
+        let mut last_active: Option<bool> = None;
         let mut prev_keys = [false; 256];
+        let mut key_logs: u32 = 0;
+        let mut logged_ulw_err = false;
         let mut tick_n: u32 = 0;
 
         while !stop.load(Ordering::Relaxed) {
@@ -736,16 +885,13 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                     }
                     let active = fg == game || fg == hwnd || (fg_pid == GetCurrentProcessId() && !is_console_window(fg));
 
-                    if !logged_bind && active {
-                        logged_bind = true;
-                        if let Ok(exe) = std::env::current_exe() {
-                            if let Some(dir) = exe.parent() {
-                                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("sixm_runtime.log")) {
-                                    use std::io::Write;
-                                    let _ = writeln!(f, "[SixM-HUD] Overlay ativo sobre game=0x{:x} ({}x{} at {},{})", game as usize, gw, gh, gr.left, gr.top);
-                                }
-                            }
-                        }
+                    if last_active != Some(active) {
+                        last_active = Some(active);
+                        let gex = GetWindowLongA(game, GWL_EXSTYLE) as u32;
+                        hud_log(&format!(
+                            "active={} game=0x{:x} ({}x{} at {},{} ex=0x{:x}) fg=0x{:x} fg_pid={}",
+                            active, game as usize, gw, gh, gr.left, gr.top, gex, fg as usize, fg_pid
+                        ));
                     }
 
                     if let Ok(mut st) = shared.lock() {
@@ -756,24 +902,60 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                     }
 
                     if active {
-                        // -2px evita que o Windows 11 DWM promova o DX12 Flip para MPO acima do overlay
-                        SetWindowPos(
-                            hwnd,
-                            HWND_TOPMOST,
-                            gr.left + 1,
-                            gr.top + 1,
-                            (gw - 2).max(320),
-                            (gh - 2).max(240),
-                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                        );
-                        if !shown {
-                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                            shown = true;
+                        let rect_changed = gr != last_rect;
+                        if rect_changed {
+                            last_rect = gr;
+                            let gex = GetWindowLongA(game, GWL_EXSTYLE) as u32;
+                            hud_log(&format!(
+                                "Resize game=0x{:x} -> {}x{} at {},{} (ex=0x{:x})",
+                                game as usize, gw, gh, gr.left, gr.top, gex
+                            ));
+                            if let Some(old) = surface.take() {
+                                old.destroy();
+                            }
+                            surface = DibSurface::new(screen_dc, gw, gh);
                         }
-                        poll_keyboard_input(hwnd, &shared, &mut prev_keys);
+
+                        if surface.is_none() {
+                            surface = DibSurface::new(screen_dc, gw, gh);
+                        }
+
+                        let dirty = poll_keyboard_input(&shared, &mut prev_keys, &mut key_logs);
                         tick_n = tick_n.wrapping_add(1);
-                        if tick_n % 3 == 0 {
-                            InvalidateRect(hwnd, std::ptr::null(), 0);
+
+                        // Repinta a 20 Hz ou imediatamente em input/resize
+                        if dirty || rect_changed || !shown || tick_n % 3 == 0 {
+                            if let Some(ref surf) = surface {
+                                if let Ok(st) = shared.lock() {
+                                    render_layered_hud(
+                                        hwnd,
+                                        screen_dc,
+                                        surf,
+                                        gr.left,
+                                        gr.top,
+                                        &st,
+                                        font,
+                                        &mut logged_ulw_err,
+                                    );
+                                }
+                            }
+                        }
+
+                        // Mantem Z-order TOPMOST sem thrashar o DWM (na criacao, resize ou a cada ~300ms)
+                        if !shown || rect_changed || tick_n % 18 == 0 {
+                            SetWindowPos(
+                                hwnd,
+                                HWND_TOPMOST,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                            );
+                            if !shown {
+                                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                                shown = true;
+                            }
                         }
                     } else if shown {
                         ShowWindow(hwnd, SW_HIDE);
@@ -785,6 +967,11 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
             std::thread::sleep(Duration::from_millis(16));
         }
 
+        if let Some(old) = surface.take() {
+            old.destroy();
+        }
+        DeleteObject(font);
+        ReleaseDC(std::ptr::null_mut(), screen_dc);
         DestroyWindow(hwnd);
     });
 }

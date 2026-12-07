@@ -61,8 +61,8 @@ fn main() {
         let remotes = client.remote_players();
         if let Some(target) = remotes.iter().find(|r| r.x != 0.0 || r.y != 0.0) {
             let angle = t * 0.6;
-            let goal_x = target.x + angle.cos() * 8.0;
-            let goal_y = target.y + angle.sin() * 8.0;
+            let goal_x = target.x + angle.cos() * 3.5;
+            let goal_y = target.y + angle.sin() * 3.5;
             let goal_z = target.z;
 
             if !initialized {
