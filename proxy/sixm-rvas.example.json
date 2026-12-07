@@ -31,6 +31,9 @@
     "ped_params_ctor": "0x0",
     "create_ped_direct": "0x0",
     "add_ped_to_world": "0x0",
-    "ped_teleport": "0x0"
+    "ped_teleport": "0x0",
+    "set_ped_random_variation": "0x0",
+    "pick_random_metaped_outfit": "0x0",
+    "stream_and_apply_metaped_outfit": "0x0"
   }
 }

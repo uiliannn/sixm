@@ -148,6 +148,9 @@ pub struct RvaProfile {
     pub fn_create_ped_direct: usize,
     pub fn_add_ped_to_world: usize,
     pub fn_ped_teleport: usize,
+    pub fn_set_ped_random_variation: usize,
+    pub fn_pick_random_metaped_outfit: usize,
+    pub fn_stream_and_apply_metaped_outfit: usize,
 }
 
 impl RvaProfile {
@@ -202,6 +205,9 @@ impl RvaProfile {
             fn_create_ped_direct: parse_hex_field(raw, "create_ped_direct"),
             fn_add_ped_to_world: parse_hex_field(raw, "add_ped_to_world"),
             fn_ped_teleport: parse_hex_field(raw, "ped_teleport"),
+            fn_set_ped_random_variation: parse_hex_field(raw, "set_ped_random_variation"),
+            fn_pick_random_metaped_outfit: parse_hex_field(raw, "pick_random_metaped_outfit"),
+            fn_stream_and_apply_metaped_outfit: parse_hex_field(raw, "stream_and_apply_metaped_outfit"),
         }
     }
 

@@ -32,6 +32,18 @@ struct Vec4A([f32; 4]);
 struct Mat44([f32; 16]);
 
 #[repr(C, align(16))]
+#[derive(Default)]
+struct AlignedZero32([u8; 32]);
+
+#[repr(C)]
+#[derive(Default)]
+struct MetaPedOutfitHandle {
+    model_id: u32,
+    outfit_hash: u32,
+    flags: u32,
+}
+
+#[repr(C, align(16))]
 struct PedCreationParams {
     raw: [u8; 0x180],
 }
@@ -244,9 +256,37 @@ fn spawn_ped_at(base: usize, rvas: &RvaProfile, model_id: u32, pos: [f32; 3], he
         return 0;
     }
 
+    if rvas.fn_set_ped_random_variation != 0 {
+        let rand_var: extern "system" fn(u64, u32, u32) =
+            unsafe { std::mem::transmute(base + rvas.fn_set_ped_random_variation) };
+        rand_var(new_ped, 0, 0);
+    }
+
     let add_world: extern "system" fn(u64, u32, u32, u32, u64, u8) =
         unsafe { std::mem::transmute(base + rvas.fn_add_ped_to_world) };
     add_world(new_ped, 0, 0, 0, 0, 0);
+
+    // Veste o MetaPed (como cs_mandy!) para garantir que ele nunca spawne invisivel
+    if rvas.fn_pick_random_metaped_outfit != 0 && rvas.fn_stream_and_apply_metaped_outfit != 0 {
+        let mut oh = MetaPedOutfitHandle::default();
+        let pick_fn: extern "system" fn(*mut MetaPedOutfitHandle, u32, *const u8) -> *mut MetaPedOutfitHandle =
+            unsafe { std::mem::transmute(base + rvas.fn_pick_random_metaped_outfit) };
+        pick_fn(&mut oh, model_id, std::ptr::null());
+        if oh.outfit_hash != 0 {
+            let mut out_token = [0u32; 4];
+            let zero_filter = AlignedZero32::default();
+            let stream_apply: extern "system" fn(
+                *mut [u32; 4],
+                u64,
+                u8,
+                *const MetaPedOutfitHandle,
+                u8,
+                *const AlignedZero32,
+            ) = unsafe { std::mem::transmute(base + rvas.fn_stream_and_apply_metaped_outfit) };
+            stream_apply(&mut out_token, new_ped, 2, &oh, 0, &zero_filter);
+        }
+    }
+
     new_ped
 }
 
