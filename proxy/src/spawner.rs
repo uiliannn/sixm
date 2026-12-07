@@ -78,6 +78,7 @@ struct SpawnerState {
     spawned: HashMap<u32, u64>,
     pending: HashMap<u32, PendingSpawn>,
     ready_ticks: u32,
+    diag_logged: u8,
 }
 
 static STATE: OnceLock<Mutex<SpawnerState>> = OnceLock::new();
@@ -195,6 +196,7 @@ pub fn try_install_main_tick_hook(base: usize, rvas: &RvaProfile) -> Result<(), 
         spawned: HashMap::new(),
         pending: HashMap::new(),
         ready_ticks: 0,
+        diag_logged: 0,
     }));
 
     let stub = alloc_near(callsite).ok_or("falha ao alocar stub RWX proximo")?;
@@ -426,6 +428,23 @@ fn step_remote_peds(st: &mut SpawnerState) {
     }
 
     let remotes = st.latest_remotes.clone();
+    if st.diag_logged == 0 {
+        st.diag_logged = 1;
+        log_spawner(&format!(
+            "[SixM-M5] main_tick ready! remotes_count={}",
+            remotes.len()
+        ));
+    }
+    if st.diag_logged == 1 && !remotes.is_empty() {
+        let r0 = &remotes[0];
+        if r0.x != 0.0 || r0.y != 0.0 || r0.z != 0.0 {
+            st.diag_logged = 2;
+            log_spawner(&format!(
+                "[SixM-M5] Primeiro remoto recebido id={} pos=({:.1},{:.1},{:.1}) hash=0x{:x}",
+                r0.player_id, r0.x, r0.y, r0.z, r0.model_hash
+            ));
+        }
+    }
 
     let active_ids: HashSet<u32> = remotes.iter().map(|r| r.player_id).collect();
     let removed_peds: Vec<u64> = st
