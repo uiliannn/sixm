@@ -29,6 +29,7 @@ pub struct AntiCheatConfig {
     pub max_violations: u32,
     pub max_packets_per_sec: u32,
     pub ban_seconds: u64,
+    pub spawn_grace_secs: u64,
 }
 
 impl Default for AntiCheatConfig {
@@ -43,6 +44,7 @@ impl Default for AntiCheatConfig {
             max_violations: 5,
             max_packets_per_sec: 60,
             ban_seconds: 300,
+            spawn_grace_secs: 25,
         }
     }
 }
@@ -56,6 +58,7 @@ pub struct PendingChallenge {
 
 pub struct PlayerAcState {
     pub proxy_sha256: String,
+    pub joined_at: Instant,
     pub violations: u32,
     pub has_motion: bool,
     pub last_motion: PlayerMotion,
@@ -70,6 +73,7 @@ impl PlayerAcState {
         let now = Instant::now();
         Self {
             proxy_sha256,
+            joined_at: now,
             violations: 0,
             has_motion: false,
             last_motion: PlayerMotion::default(),
@@ -296,11 +300,13 @@ impl AntiCheatEngine {
             ));
         }
 
-        // 3. Teleporte instantaneo + Speedhack em janela de 1s (evita falso positivo por jitter de FPS/UDP)
+        // 3. Teleporte instantaneo + Speedhack em janela de 1s (com carencia de spawn/loading)
         let now = Instant::now();
+        let in_spawn_grace =
+            now.duration_since(st.joined_at) < Duration::from_secs(self.cfg.spawn_grace_secs);
         let was_origin =
             st.last_motion.x == 0.0 && st.last_motion.y == 0.0 && st.last_motion.z == 0.0;
-        if st.has_motion && !was_origin {
+        if st.has_motion && !was_origin && !in_spawn_grace {
             let dx = m.x - st.last_motion.x;
             let dy = m.y - st.last_motion.y;
             let dz = m.z - st.last_motion.z;

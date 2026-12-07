@@ -81,6 +81,7 @@ fn anticheat_kicks_teleport_and_protects_clean_player() {
     cfg.bind_addr = "127.0.0.1:0".into();
     cfg.anticheat.max_violations = 4;
     cfg.anticheat.ban_seconds = 0; // nao banir 127.0.0.1 neste teste para o jogador limpo continuar
+    cfg.anticheat.spawn_grace_secs = 0; // testa deteccao imediata de teleporte
 
     let server = start_server(cfg).expect("start server");
     let ep = server.local_addr.to_string();
