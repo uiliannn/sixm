@@ -52,15 +52,16 @@ const PM_REMOVE: u32 = 0x0001;
 const TRANSPARENT_BK: i32 = 1;
 const SRCCOPY: u32 = 0x00CC_0020;
 
-const VK_F6: i32 = 0x75;
+const VK_F8: i32 = 0x77;
 const VK_RETURN: i32 = 0x0D;
 const VK_ESCAPE: i32 = 0x1B;
 const VK_BACK: i32 = 0x08;
 const VK_T: i32 = 0x54;
-const VK_F9: i32 = 0x78;
+const VK_F10: i32 = 0x79;
 const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
 const VK_MENU: i32 = 0x12;
+const GWLP_HWNDPARENT: i32 = -8;
 
 const COLOR_KEY: u32 = 0x00FF_00FF; // Magenta colorkey (transparente)
 
@@ -141,6 +142,7 @@ extern "system" {
     fn SetLayeredWindowAttributes(hwnd: HWND, crKey: u32, bAlpha: u8, dwFlags: u32) -> BOOL;
     fn ShowWindow(hwnd: HWND, nCmdShow: i32) -> BOOL;
     fn SetWindowPos(hwnd: HWND, insertAfter: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> BOOL;
+    fn SetWindowLongPtrA(hwnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
     fn GetForegroundWindow() -> HWND;
     fn GetWindowThreadProcessId(hwnd: HWND, lpdwProcessId: *mut u32) -> u32;
     fn GetClassNameA(hwnd: HWND, lpClassName: *mut u8, nMaxCount: i32) -> i32;
@@ -441,7 +443,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             };
             (
                 format!(
-                    "SixM  |  ID #{}  |  {} ms  |  {:02}:{:02}  |  AC OK  |  {}   [T Chat | F6 Players | F9 HUD]",
+                    "SixM  |  ID #{}  |  {} ms  |  {:02}:{:02}  |  AC OK  |  {}   [T Chat | F8 Players | F10 HUD]",
                     pid, rtt, wh, wm, sync_tag
                 ),
                 rgb(255, 64, 160),
@@ -573,13 +575,13 @@ unsafe fn poll_keyboard_input(hwnd: HWND, shared: &Arc<Mutex<OverlayShared>>, pr
     if let Ok(mut st) = shared.lock() {
         let mut dirty = false;
 
-        if edge(VK_F9, &curr, prev_keys) {
+        if edge(VK_F10, &curr, prev_keys) {
             st.visible = !st.visible;
             dirty = true;
         }
 
-        // F6: toggle (aperta uma vez abre, aperta de novo fecha — nao precisa segurar!)
-        if edge(VK_F6, &curr, prev_keys) && !st.chat_open {
+        // F8: toggle (aperta uma vez abre, aperta de novo fecha — zero conflito com Tab/F6!)
+        if edge(VK_F8, &curr, prev_keys) && !st.chat_open {
             st.tab_held = !st.tab_held;
             dirty = true;
         }
@@ -710,6 +712,7 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
         }
 
         let mut shown = false;
+        let mut bound_owner: HWND = std::ptr::null_mut();
         let mut prev_keys = [false; 256];
         let mut tick_n: u32 = 0;
 
@@ -722,6 +725,12 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
 
             let game = find_game_window(hwnd);
             if !game.is_null() {
+                if bound_owner != game {
+                    // Define a janela do jogo como owner da HUD: Windows DWM garante que
+                    // um popup owned SEMPRE renderiza acima da janela dona!
+                    SetWindowLongPtrA(hwnd, GWLP_HWNDPARENT, game as isize);
+                    bound_owner = game;
+                }
                 let mut gr = RECT::default();
                 if GetWindowRect(game, &mut gr) != 0 {
                     let gw = (gr.right - gr.left).max(320);
@@ -731,8 +740,7 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                     if !fg.is_null() {
                         GetWindowThreadProcessId(fg, &mut fg_pid);
                     }
-                    // Ativo sempre que qualquer janela do processo do jogo (nao-console) estiver em foco
-                    let active = (fg == game || fg == hwnd || (fg_pid == GetCurrentProcessId() && !is_console_window(fg)));
+                    let active = fg == game || fg == hwnd || (fg_pid == GetCurrentProcessId() && !is_console_window(fg));
 
                     if let Ok(mut st) = shared.lock() {
                         st.game_hwnd = game as usize;
