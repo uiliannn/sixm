@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use sixm_protocol::FLAG_IN_VEHICLE;
+
 use crate::memory::CameraFrame;
 
 type HWND = *mut c_void;
@@ -366,7 +368,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             player_id: 0,
             x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
             vx: 0.0, vy: 0.0, vz: 0.0,
-            health: 100, flags: 0, model_hash: 0,
+            health: 100, flags: 0, model_hash: 0, veh_model_hash: 0,
             name: [0; 32],
         }; 32];
         let remote_count = if connected {
@@ -391,8 +393,9 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
                             .ok()
                             .and_then(|c| c.to_str().ok())
                             .unwrap_or("Jogador");
-                        let tag = format!("{} #{}  •  {:.0}m", name, rp.player_id, dist);
-                        let tag_w = ((tag.chars().count() as i32) * 8 + 26).clamp(110, 260);
+                        let veh_tag = if (rp.flags & FLAG_IN_VEHICLE) != 0 { " [Carro]" } else { "" };
+                        let tag = format!("{} #{}{}  •  {:.0}m", name, rp.player_id, veh_tag, dist);
+                        let tag_w = ((tag.chars().count() as i32) * 8 + 26).clamp(110, 300);
                         let tag_h = 30;
                         let tx = (sx as i32) - tag_w / 2;
                         let ty = (sy as i32) - tag_h - 6;
@@ -507,7 +510,10 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             draw_text_line(mem_dc, &title, tbl_x + 14, tbl_y + 8, tbl_x + tbl_w - 14, tbl_y + 32, rgb(0, 225, 255));
 
             let mut ry = tbl_y + 38;
-            let me_row = format!("#{}  Você (Local)                 Ping: {} ms   AC: OK", pid, rtt);
+            let me_row = format!(
+                "#{}  Você (Local)   ({:.0}, {:.0}, {:.0})   Ping: {} ms   AC: OK",
+                pid, shared.local_pos[0], shared.local_pos[1], shared.local_pos[2], rtt
+            );
             draw_text_line(mem_dc, &me_row, tbl_x + 16, ry, tbl_x + tbl_w - 16, ry + row_h, rgb(140, 255, 190));
             ry += row_h;
 
@@ -520,9 +526,10 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
                 let dy = rp.y - shared.local_pos[1];
                 let dz = rp.z - shared.local_pos[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                let veh_badge = if (rp.flags & FLAG_IN_VEHICLE) != 0 { " [Carro]" } else { "" };
                 let row = format!(
-                    "#{}  {:<16}  {:.0}m  ({:.0}, {:.0}, {:.0})   HP: {}",
-                    rp.player_id, name, dist, rp.x, rp.y, rp.z, rp.health
+                    "#{}  {:<14}{}  {:.0}m  ({:.0}, {:.0}, {:.0})   HP: {}",
+                    rp.player_id, name, veh_badge, dist, rp.x, rp.y, rp.z, rp.health
                 );
                 draw_text_line(mem_dc, &row, tbl_x + 16, ry, tbl_x + tbl_w - 16, ry + row_h, rgb(235, 240, 255));
                 ry += row_h;

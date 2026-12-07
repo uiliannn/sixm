@@ -331,11 +331,11 @@ fn bootstrap_sixm() {
                 }
             }
 
-            // Sincroniza posicao/vida local -> servidor e aplica relogio autoritativo do servidor
+            // Sincroniza posicao/vida/skin/veiculo local -> servidor e aplica relogio autoritativo do servidor
             let mut cur_pos = [0.0f32; 3];
             if let Some(motion) = bridge.read_local_motion() {
                 cur_pos = [motion.x, motion.y, motion.z];
-                sixm_client::sixm_set_local_state(
+                sixm_client::sixm_set_local_state_ex(
                     motion.x,
                     motion.y,
                     motion.z,
@@ -345,6 +345,8 @@ fn bootstrap_sixm() {
                     motion.vz,
                     motion.health,
                     motion.flags,
+                    motion.model_hash,
+                    motion.veh_model_hash,
                 );
             }
             bridge.apply_world_clock(h, m);
@@ -372,7 +374,7 @@ fn bootstrap_sixm() {
                 player_id: 0,
                 x: 0.0, y: 0.0, z: 0.0, heading: 0.0,
                 vx: 0.0, vy: 0.0, vz: 0.0,
-                health: 100, flags: 0, model_hash: 0,
+                health: 100, flags: 0, model_hash: 0, veh_model_hash: 0,
                 name: [0; 32],
             }; 32];
             let rcount = unsafe { sixm_client::sixm_get_remote_players(remotes.as_mut_ptr(), 32) } as usize;

@@ -33,6 +33,7 @@ fn two_players_sync_position_world_and_chat_over_udp() {
         x: 150.0, y: -320.5, z: 14.25, heading: 1.5,
         vx: 2.0, vy: 0.5, vz: 0.0, health: 98, flags: 1,
         model_hash: 0x95460bfdb3907738,
+        veh_model_hash: 0,
     });
     client_a.send_chat("salve de Vice City!");
 

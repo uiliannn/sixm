@@ -25,6 +25,7 @@ pub struct SixMRemotePlayer {
     pub health: u16,
     pub flags: u16,
     pub model_hash: u64,
+    pub veh_model_hash: u64,
     pub name: [u8; 32],
 }
 
@@ -59,6 +60,7 @@ impl InterpPlayer {
             health: self.curr.health,
             flags: self.curr.flags,
             model_hash: self.curr.model_hash,
+            veh_model_hash: self.curr.veh_model_hash,
         }
     }
 }
@@ -195,6 +197,7 @@ impl SixMClient {
                     vx: m.vx, vy: m.vy, vz: m.vz,
                     health: m.health, flags: m.flags,
                     model_hash: m.model_hash,
+                    veh_model_hash: m.veh_model_hash,
                     name: name_buf,
                 }
             })
@@ -540,17 +543,19 @@ pub extern "C" fn sixm_set_local_state(
     x: f32, y: f32, z: f32, heading: f32,
     vx: f32, vy: f32, vz: f32, health: u16, flags: u16,
 ) {
-    sixm_set_local_state_ex(x, y, z, heading, vx, vy, vz, health, flags, 0);
+    sixm_set_local_state_ex(x, y, z, heading, vx, vy, vz, health, flags, 0, 0);
 }
 
 #[no_mangle]
 pub extern "C" fn sixm_set_local_state_ex(
     x: f32, y: f32, z: f32, heading: f32,
-    vx: f32, vy: f32, vz: f32, health: u16, flags: u16, model_hash: u64,
+    vx: f32, vy: f32, vz: f32, health: u16, flags: u16, model_hash: u64, veh_model_hash: u64,
 ) {
     if let Ok(slot) = global_slot().lock() {
         if let Some(c) = slot.as_ref() {
-            c.set_local_motion(PlayerMotion { x, y, z, heading, vx, vy, vz, health, flags, model_hash });
+            c.set_local_motion(PlayerMotion {
+                x, y, z, heading, vx, vy, vz, health, flags, model_hash, veh_model_hash,
+            });
         }
     }
 }

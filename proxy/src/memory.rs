@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use sixm_client::SixMRemotePlayer;
-use sixm_protocol::PlayerMotion;
+use sixm_protocol::{PlayerMotion, FLAG_IN_VEHICLE};
 
 const MEM_COMMIT: u32 = 0x1000;
 const PAGE_NOACCESS: u32 = 0x01;
@@ -124,10 +124,15 @@ impl CameraFrame {
 #[derive(Debug, Clone, Default)]
 pub struct RvaProfile {
     pub local_player_ped: usize,
+    pub current_vehicle: usize,
     pub ped_right_vec: usize,
     pub ped_forward_vec: usize,
     pub ped_up_vec: usize,
     pub ped_pos_packed: usize,
+    pub entity_ph_inst: usize,
+    pub ped_entity_id: usize,
+    pub entity_model_info_off: usize,
+    pub model_info_hash64_off: usize,
     pub health_comp_cur_off: usize,
     pub clock_datetime: usize,
     pub clock_hour: usize,
@@ -151,6 +156,8 @@ pub struct RvaProfile {
     pub fn_set_ped_random_variation: usize,
     pub fn_pick_random_metaped_outfit: usize,
     pub fn_stream_and_apply_metaped_outfit: usize,
+    pub fn_set_entity_velocity: usize,
+    pub fn_destroy_entity: usize,
 }
 
 impl RvaProfile {
@@ -181,10 +188,15 @@ impl RvaProfile {
     pub fn load_from_json(raw: &str) -> Self {
         Self {
             local_player_ped: parse_hex_field(raw, "local_player_ped"),
+            current_vehicle: parse_hex_field(raw, "current_vehicle"),
             ped_right_vec: parse_hex_field(raw, "ped_right_vec"),
             ped_forward_vec: parse_hex_field(raw, "ped_forward_vec"),
             ped_up_vec: parse_hex_field(raw, "ped_up_vec"),
             ped_pos_packed: parse_hex_field(raw, "ped_pos_packed"),
+            entity_ph_inst: parse_hex_field(raw, "entity_ph_inst"),
+            ped_entity_id: parse_hex_field(raw, "ped_entity_id"),
+            entity_model_info_off: parse_hex_field(raw, "entity_model_info_off"),
+            model_info_hash64_off: parse_hex_field(raw, "model_info_hash64_off"),
             health_comp_cur_off: parse_hex_field(raw, "health_comp_cur_off"),
             clock_datetime: parse_hex_field(raw, "clock_datetime"),
             clock_hour: parse_hex_field(raw, "clock_hour"),
@@ -208,6 +220,8 @@ impl RvaProfile {
             fn_set_ped_random_variation: parse_hex_field(raw, "set_ped_random_variation"),
             fn_pick_random_metaped_outfit: parse_hex_field(raw, "pick_random_metaped_outfit"),
             fn_stream_and_apply_metaped_outfit: parse_hex_field(raw, "stream_and_apply_metaped_outfit"),
+            fn_set_entity_velocity: parse_hex_field(raw, "set_entity_velocity"),
+            fn_destroy_entity: parse_hex_field(raw, "destroy_entity"),
         }
     }
 
@@ -470,6 +484,24 @@ impl GameBridge {
             self.last_pos = Some(pos);
             self.last_sample = now;
 
+            let ped_model_hash = self.read_entity_model_hash(ped_ptr);
+
+            // Detecta se o jogador local esta dirigindo um veiculo
+            let (flags, veh_model_hash) = if self.profile.current_vehicle != 0 {
+                let veh_ptr = self
+                    .title_base
+                    .checked_add(self.profile.current_vehicle)
+                    .and_then(|a| read_val::<usize>(a))
+                    .unwrap_or(0);
+                if veh_ptr > 0x10000 {
+                    (FLAG_IN_VEHICLE, self.read_entity_model_hash(veh_ptr))
+                } else {
+                    (0, 0)
+                }
+            } else {
+                (0, 0)
+            };
+
             Some(PlayerMotion {
                 x: pos[0],
                 y: pos[1],
@@ -479,10 +511,32 @@ impl GameBridge {
                 vy,
                 vz,
                 health,
-                flags: 1,
-                model_hash: 0,
+                flags,
+                model_hash: ped_model_hash,
+                veh_model_hash,
             })
         }
+    }
+
+    unsafe fn read_entity_model_hash(&self, ent: usize) -> u64 {
+        if ent < 0x10000
+            || self.profile.entity_model_info_off == 0
+            || self.profile.model_info_hash64_off == 0
+        {
+            return 0;
+        }
+        let Some(mi_addr) = ent.checked_add(self.profile.entity_model_info_off) else {
+            return 0;
+        };
+        let Some(mi) = read_val::<usize>(mi_addr) else {
+            return 0;
+        };
+        if mi < 0x10000 {
+            return 0;
+        }
+        mi.checked_add(self.profile.model_info_hash64_off)
+            .and_then(|a| read_val::<u64>(a))
+            .unwrap_or(0)
     }
 
     /// Le a matriz 3D da camera ativa para projetar nametags 3D na tela.

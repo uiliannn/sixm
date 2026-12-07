@@ -15,8 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use sixm_client::SixMRemotePlayer;
+use sixm_protocol::FLAG_IN_VEHICLE;
 
-use crate::memory::{is_readable, RvaProfile};
+use crate::memory::{is_readable, unpack_sector_pos, RvaProfile};
 
 const MEM_COMMIT: u32 = 0x1000;
 const MEM_RESERVE: u32 = 0x2000;
@@ -290,6 +291,96 @@ fn spawn_ped_at(base: usize, rvas: &RvaProfile, model_id: u32, pos: [f32; 3], he
     new_ped
 }
 
+fn set_ped_velocity(base: usize, rvas: &RvaProfile, ped: u64, vel: [f32; 3]) -> bool {
+    if ped < 0x10000
+        || rvas.fn_set_entity_velocity == 0
+        || rvas.entity_ph_inst == 0
+        || rvas.ped_entity_id == 0
+    {
+        return false;
+    }
+    let ph_addr = (ped as usize).wrapping_add(rvas.entity_ph_inst);
+    let id_addr = (ped as usize).wrapping_add(rvas.ped_entity_id);
+    if !is_readable(ph_addr, 8) || !is_readable(id_addr, 4) {
+        return false;
+    }
+    let ph_inst = unsafe { std::ptr::read_unaligned(ph_addr as *const u64) };
+    let ent_id = unsafe { std::ptr::read_unaligned(id_addr as *const u32) };
+    if ph_inst < 0x10000 {
+        return false;
+    }
+    let v = Vec4A([vel[0], vel[1], vel[2], 0.0]);
+    let f: extern "system" fn(u64, u32, *const Vec4A, u8) =
+        unsafe { std::mem::transmute(base + rvas.fn_set_entity_velocity) };
+    f(ph_inst, ent_id, &v, 1);
+    true
+}
+
+fn read_ped_pos(rvas: &RvaProfile, ped: u64) -> Option<[f32; 3]> {
+    if ped < 0x10000 || rvas.ped_pos_packed == 0 {
+        return None;
+    }
+    let addr = (ped as usize).checked_add(rvas.ped_pos_packed)?;
+    if !is_readable(addr, 16) {
+        return None;
+    }
+    let raw = unsafe { std::ptr::read_unaligned(addr as *const [u32; 4]) };
+    let pos = unpack_sector_pos(raw);
+    if pos[0].is_finite() && pos[1].is_finite() && pos[2].is_finite() {
+        Some(pos)
+    } else {
+        None
+    }
+}
+
+fn destroy_ped_safe(base: usize, rvas: &RvaProfile, ped: u64) {
+    if ped < 0x10000 || rvas.fn_destroy_entity == 0 {
+        return;
+    }
+    let destroy: extern "system" fn(u64, u8) =
+        unsafe { std::mem::transmute(base + rvas.fn_destroy_entity) };
+    destroy(ped, 0);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MoveAction {
+    Idle,
+    Velocity([f32; 3]),
+    Warp,
+}
+
+/// Controlador de movimento fisico M6:
+/// - Distancia curta (0.35m..14m): aplica velocidade fisica (colide com carros e paredes, sem atravessar como fantasma).
+/// - Distancia < 0.35m: para suavemente.
+/// - Desync grande (> 14m): faz warp corretivo via CPed::TeleportInner.
+pub fn compute_remote_move(cur: [f32; 3], target: [f32; 3], in_vehicle: bool) -> MoveAction {
+    let dx = target[0] - cur[0];
+    let dy = target[1] - cur[1];
+    let dz = target[2] - cur[2];
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    let warp_thresh = if in_vehicle { 22.0 } else { 14.0 };
+    if dist > warp_thresh {
+        return MoveAction::Warp;
+    }
+    if dist <= 0.35 {
+        return MoveAction::Idle;
+    }
+    let max_speed = if in_vehicle { 28.0 } else { 9.5 };
+    let horiz = dx.hypot(dy);
+    let speed = (horiz * 3.2).min(max_speed);
+    let (vx, vy) = if horiz > 0.01 {
+        (dx / horiz * speed, dy / horiz * speed)
+    } else {
+        (0.0, 0.0)
+    };
+    let vz = if dz.abs() > 0.4 {
+        (dz * 2.5).clamp(-4.0, 4.5)
+    } else {
+        0.0
+    };
+    MoveAction::Velocity([vx, vy, vz])
+}
+
 fn teleport_ped(base: usize, rvas: &RvaProfile, ped: u64, pos: [f32; 3], heading: f32) {
     if ped < 0x10000 || rvas.fn_ped_teleport == 0 {
         return;
@@ -322,8 +413,17 @@ fn step_remote_peds(st: &mut SpawnerState) {
     let remotes = st.latest_remotes.clone();
 
     let active_ids: HashSet<u32> = remotes.iter().map(|r| r.player_id).collect();
+    let removed_peds: Vec<u64> = st
+        .spawned
+        .iter()
+        .filter(|(id, _)| !active_ids.contains(id))
+        .map(|(_, &ped)| ped)
+        .collect();
     st.spawned.retain(|id, _| active_ids.contains(id));
     st.pending.retain(|id, _| active_ids.contains(id));
+    for dead_ped in removed_peds {
+        destroy_ped_safe(base, &rvas, dead_ped);
+    }
 
     for rp in &remotes {
         if !(rp.x.is_finite() && rp.y.is_finite() && rp.z.is_finite()) {
@@ -333,9 +433,24 @@ fn step_remote_peds(st: &mut SpawnerState) {
             continue;
         }
 
-        // Ja spawnado: move suavemente com CPed::TeleportInner (zero snap-back!)
+        // Ja spawnado: movimento fisico com colisao (CPhysical::SetVelocity) + fallback TeleportInner > 14m
         if let Some(&ped) = st.spawned.get(&rp.player_id) {
-            teleport_ped(base, &rvas, ped, [rp.x, rp.y, rp.z], rp.heading);
+            let in_veh = (rp.flags & FLAG_IN_VEHICLE) != 0;
+            let action = match read_ped_pos(&rvas, ped) {
+                Some(cur) => compute_remote_move(cur, [rp.x, rp.y, rp.z], in_veh),
+                None => MoveAction::Warp,
+            };
+            match action {
+                MoveAction::Warp => teleport_ped(base, &rvas, ped, [rp.x, rp.y, rp.z], rp.heading),
+                MoveAction::Idle => {
+                    let _ = set_ped_velocity(base, &rvas, ped, [0.0, 0.0, 0.0]);
+                }
+                MoveAction::Velocity(vel) => {
+                    if !set_ped_velocity(base, &rvas, ped, vel) {
+                        teleport_ped(base, &rvas, ped, [rp.x, rp.y, rp.z], rp.heading);
+                    }
+                }
+            }
             continue;
         }
 
@@ -395,4 +510,33 @@ fn step_remote_peds(st: &mut SpawnerState) {
     }
 
     SPAWNED_COUNT.store(st.spawned.len(), Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physics_move_controller_behaves_correctly() {
+        // Muito perto -> Idle (sem tremer)
+        assert_eq!(
+            compute_remote_move([10.0, 10.0, 5.0], [10.1, 10.1, 5.0], false),
+            MoveAction::Idle
+        );
+
+        // Distancia media (5m) -> Velocidade fisica limitada a <= 9.5 m/s
+        match compute_remote_move([0.0, 0.0, 5.0], [5.0, 0.0, 5.0], false) {
+            MoveAction::Velocity(v) => {
+                assert!(v[0] > 4.0 && v[0] <= 9.5);
+                assert!(v[1].abs() < 0.01);
+            }
+            other => panic!("expected Velocity, got {:?}", other),
+        }
+
+        // Desync grande (30m) -> Warp corretivo
+        assert_eq!(
+            compute_remote_move([0.0, 0.0, 5.0], [30.0, 0.0, 5.0], false),
+            MoveAction::Warp
+        );
+    }
 }

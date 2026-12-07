@@ -11,6 +11,8 @@ typedef struct SixMRemotePlayer {
     float vx, vy, vz;
     uint16_t health;
     uint16_t flags;
+    uint64_t model_hash;
+    uint64_t veh_model_hash;
     char name[32];
 } SixMRemotePlayer;
 
@@ -35,6 +37,12 @@ void sixm_set_local_state(
     float x, float y, float z, float heading,
     float vx, float vy, float vz,
     uint16_t health, uint16_t flags
+);
+void sixm_set_local_state_ex(
+    float x, float y, float z, float heading,
+    float vx, float vy, float vz,
+    uint16_t health, uint16_t flags,
+    uint64_t model_hash, uint64_t veh_model_hash
 );
 
 /* Preenche out_buf com os jogadores remotos interpolados; retorna quantidade */

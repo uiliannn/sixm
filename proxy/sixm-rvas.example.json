@@ -1,13 +1,18 @@
 {
-  "notes": "SixM Cleanroom RVA Profile v3 (M3+M4+M5: posicao local, camera 3D, relogio autoritativo, hook main_tick e spawn/teleport de avatares remotos; zero cheats).",
+  "notes": "SixM Cleanroom RVA Profile v4 (M6: fisica com colisao, skin/veiculo local, camera 3D, relogio autoritativo e spawn/despawn de avatares remotos; zero cheats).",
   "globals": {
     "local_player_ped": "0x0",
+    "current_vehicle": "0x0",
     "clock_datetime": "0x0",
     "cam_mat_base": "0x0",
     "cam_fov_deg": "0x0",
     "ped_pool": "0x0"
   },
   "offsets": {
+    "entity_ph_inst": "0x0",
+    "ped_entity_id": "0x0",
+    "entity_model_info_off": "0x0",
+    "model_info_hash64_off": "0x0",
     "ped_right_vec": "0x0",
     "ped_forward_vec": "0x0",
     "ped_up_vec": "0x0",
@@ -34,6 +39,8 @@
     "ped_teleport": "0x0",
     "set_ped_random_variation": "0x0",
     "pick_random_metaped_outfit": "0x0",
-    "stream_and_apply_metaped_outfit": "0x0"
+    "stream_and_apply_metaped_outfit": "0x0",
+    "set_entity_velocity": "0x0",
+    "destroy_entity": "0x0"
   }
 }

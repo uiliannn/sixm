@@ -93,8 +93,9 @@ fn main() {
                 vy: 0.0,
                 vz: 0.0,
                 health: 100,
-                flags: 1,
+                flags: 0,
                 model_hash: 0x9546_0bfd_b390_7738, // cs_mandy
+                veh_model_hash: 0,
             });
         }
 
