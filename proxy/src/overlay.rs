@@ -48,19 +48,35 @@ const HWND_TOPMOST: HWND = -1isize as HWND;
 const WM_PAINT: u32 = 0x000F;
 const WM_DESTROY: u32 = 0x0002;
 const WM_KEYDOWN: u32 = 0x0100;
-const WM_CHAR: u32 = 0x0102;
+const WM_SYSKEYDOWN: u32 = 0x0104;
+const WM_KEYUP: u32 = 0x0101;
 const WM_TIMER: u32 = 0x0113;
+const WH_KEYBOARD_LL: i32 = 13;
 
 const PM_REMOVE: u32 = 0x0001;
 const TRANSPARENT_BK: i32 = 1;
 const SRCCOPY: u32 = 0x00CC_0020;
 
-const VK_TAB: i32 = 0x09;
+const VK_F6: i32 = 0x75;
 const VK_RETURN: i32 = 0x0D;
 const VK_ESCAPE: i32 = 0x1B;
 const VK_BACK: i32 = 0x08;
 const VK_T: i32 = 0x54;
 const VK_F9: i32 = 0x78;
+const VK_SHIFT: i32 = 0x10;
+const VK_CONTROL: i32 = 0x11;
+const VK_MENU: i32 = 0x12;
+
+type HHOOK = *mut c_void;
+
+#[repr(C)]
+struct KBDLLHOOKSTRUCT {
+    vkCode: u32,
+    scanCode: u32,
+    flags: u32,
+    time: u32,
+    dwExtraInfo: usize,
+}
 
 const COLOR_KEY: u32 = 0x00FF_00FF; // Magenta colorkey (transparente)
 
@@ -159,6 +175,23 @@ extern "system" {
     fn FillRect(hdc: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
     fn DrawTextW(hdc: HDC, lpchText: *const u16, cchText: i32, lprc: *mut RECT, format: u32) -> i32;
     fn GetAsyncKeyState(vKey: i32) -> i16;
+    fn GetKeyboardState(lpKeyState: *mut u8) -> BOOL;
+    fn ToUnicode(
+        wVirtKey: u32,
+        wScanCode: u32,
+        lpKeyState: *const u8,
+        pwszBuff: *mut u16,
+        cchBuff: i32,
+        wFlags: u32,
+    ) -> i32;
+    fn SetWindowsHookExA(
+        idHook: i32,
+        lpfn: unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT,
+        hmod: HINSTANCE,
+        dwThreadId: u32,
+    ) -> HHOOK;
+    fn UnhookWindowsHookEx(hhk: HHOOK) -> BOOL;
+    fn CallNextHookEx(hhk: HHOOK, nCode: i32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
     fn SetTimer(hwnd: HWND, nIDEvent: usize, uElapse: u32, lpTimerFunc: *const c_void) -> usize;
     fn DestroyWindow(hwnd: HWND) -> BOOL;
 }
@@ -445,7 +478,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             };
             (
                 format!(
-                    "SixM  |  ID #{}  |  {} ms  |  {:02}:{:02}  |  AC OK  |  {}   [T Chat | Tab Players | F9 HUD]",
+                    "SixM  |  ID #{}  |  {} ms  |  {:02}:{:02}  |  AC OK  |  {}   [T Chat | F6 Players | F9 HUD]",
                     pid, rtt, wh, wm, sync_tag
                 ),
                 rgb(255, 64, 160),
@@ -562,6 +595,91 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
     DeleteDC(mem_dc);
 }
 
+unsafe extern "system" fn ll_keyboard_proc(nCode: i32, wParam: WPARAM, lParam: LPARAM) -> LRESULT {
+    if nCode >= 0 {
+        let kb = &*(lParam as *const KBDLLHOOKSTRUCT);
+        let vk = kb.vkCode as i32;
+        let is_down = wParam == WM_KEYDOWN as usize || wParam == WM_SYSKEYDOWN as usize;
+        let is_up = wParam == WM_KEYUP as usize;
+
+        if let Some(lock) = OVERLAY_PTR.get() {
+            if let Ok(mut st) = lock.lock() {
+                let game = st.game_hwnd as HWND;
+                let ov = st.overlay_hwnd as HWND;
+                let fg = GetForegroundWindow();
+                let game_focused = !game.is_null() && (fg == game || fg == ov);
+
+                if game_focused {
+                    // F9: toggle HUD
+                    if vk == VK_F9 && is_down {
+                        st.visible = !st.visible;
+                        if !ov.is_null() { InvalidateRect(ov, std::ptr::null(), 0); }
+                        return 1;
+                    }
+                    // F6: segurar para ver lista de jogadores (sem conflitar com Tab / Weapon Wheel)
+                    if vk == VK_F6 && !st.chat_open {
+                        if is_down { st.tab_held = true; }
+                        if is_up { st.tab_held = false; }
+                        if !ov.is_null() { InvalidateRect(ov, std::ptr::null(), 0); }
+                        return 1;
+                    }
+                    // T: abre chat (sem roubar foco do jogo!)
+                    if vk == VK_T && is_down && !st.chat_open {
+                        let ctrl = (GetAsyncKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
+                        let alt = (GetAsyncKeyState(VK_MENU) as u16 & 0x8000) != 0;
+                        if !ctrl && !alt {
+                            st.chat_open = true;
+                            st.chat_input.clear();
+                            if !ov.is_null() { InvalidateRect(ov, std::ptr::null(), 0); }
+                            return 1;
+                        }
+                    }
+
+                    // Enquanto chat esta aberto: consome todas as teclas para nao andar/atirar no jogo!
+                    if st.chat_open {
+                        if is_down {
+                            if vk == VK_ESCAPE {
+                                st.chat_open = false;
+                                st.chat_input.clear();
+                            } else if vk == VK_RETURN {
+                                let text = st.chat_input.trim().to_string();
+                                st.chat_input.clear();
+                                st.chat_open = false;
+                                if !text.is_empty() {
+                                    if let Ok(c) = CString::new(text.as_bytes()) {
+                                        sixm_client::sixm_send_chat(c.as_ptr());
+                                    }
+                                }
+                            } else if vk == VK_BACK {
+                                st.chat_input.pop();
+                            } else {
+                                let mut ks = [0u8; 256];
+                                GetKeyboardState(ks.as_mut_ptr());
+                                if (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0 {
+                                    ks[VK_SHIFT as usize] = 0x80;
+                                }
+                                let mut out_w = [0u16; 4];
+                                let n = ToUnicode(kb.vkCode, kb.scanCode, ks.as_ptr(), out_w.as_mut_ptr(), 4, 0);
+                                if n > 0 {
+                                    let s = String::from_utf16_lossy(&out_w[..n as usize]);
+                                    for ch in s.chars() {
+                                        if !ch.is_control() && st.chat_input.len() < 200 {
+                                            st.chat_input.push(ch);
+                                        }
+                                    }
+                                }
+                            }
+                            if !ov.is_null() { InvalidateRect(ov, std::ptr::null(), 0); }
+                        }
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    CallNextHookEx(std::ptr::null_mut(), nCode, wParam, lParam)
+}
+
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
@@ -574,63 +692,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wParam: WPARAM, lParam:
             }
             EndPaint(hwnd, &ps);
             0
-        }
-        WM_KEYDOWN => {
-            let vk = wParam as i32;
-            if let Some(lock) = OVERLAY_PTR.get() {
-                if let Ok(mut st) = lock.lock() {
-                    if st.chat_open {
-                        if vk == VK_ESCAPE {
-                            st.chat_open = false;
-                            st.chat_input.clear();
-                            let game = st.game_hwnd as HWND;
-                            set_click_through(hwnd, true);
-                            if !game.is_null() {
-                                SetForegroundWindow(game);
-                            }
-                            InvalidateRect(hwnd, std::ptr::null(), 0);
-                            return 0;
-                        } else if vk == VK_RETURN {
-                            let text = st.chat_input.trim().to_string();
-                            st.chat_input.clear();
-                            st.chat_open = false;
-                            let game = st.game_hwnd as HWND;
-                            set_click_through(hwnd, true);
-                            if !text.is_empty() {
-                                if let Ok(c) = CString::new(text.as_bytes()) {
-                                    sixm_client::sixm_send_chat(c.as_ptr());
-                                }
-                            }
-                            if !game.is_null() {
-                                SetForegroundWindow(game);
-                            }
-                            InvalidateRect(hwnd, std::ptr::null(), 0);
-                            return 0;
-                        } else if vk == VK_BACK {
-                            st.chat_input.pop();
-                            InvalidateRect(hwnd, std::ptr::null(), 0);
-                            return 0;
-                        }
-                    }
-                }
-            }
-            DefWindowProcA(hwnd, msg, wParam, lParam)
-        }
-        WM_CHAR => {
-            if let Some(lock) = OVERLAY_PTR.get() {
-                if let Ok(mut st) = lock.lock() {
-                    if st.chat_open {
-                        if let Some(ch) = char::from_u32(wParam as u32) {
-                            if !ch.is_control() && st.chat_input.len() < 200 {
-                                st.chat_input.push(ch);
-                                InvalidateRect(hwnd, std::ptr::null(), 0);
-                            }
-                        }
-                        return 0;
-                    }
-                }
-            }
-            DefWindowProcA(hwnd, msg, wParam, lParam)
         }
         WM_TIMER => {
             InvalidateRect(hwnd, std::ptr::null(), 0);
@@ -684,17 +745,17 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
         SetLayeredWindowAttributes(hwnd, COLOR_KEY, 235, LWA_COLORKEY | LWA_ALPHA);
         SetTimer(hwnd, 1, 50, std::ptr::null());
 
+        let kb_hook = SetWindowsHookExA(WH_KEYBOARD_LL, ll_keyboard_proc, std::ptr::null_mut(), 0);
+
         if let Ok(mut st) = shared.lock() {
             st.overlay_hwnd = hwnd as usize;
         }
 
-        let mut prev_t = false;
-        let mut prev_f9 = false;
         let mut shown = false;
 
         while !stop.load(Ordering::Relaxed) {
             let mut msg: MSG = std::mem::zeroed();
-            while PeekMessageA(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
+            while PeekMessageA(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 TranslateMessage(&msg);
                 DispatchMessageA(&msg);
             }
@@ -707,6 +768,13 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                     let gh = (gr.bottom - gr.top).max(240);
                     let fg = GetForegroundWindow();
                     let active = fg == game || fg == hwnd;
+
+                    if let Ok(mut st) = shared.lock() {
+                        st.game_hwnd = game as usize;
+                        if !active {
+                            st.tab_held = false;
+                        }
+                    }
 
                     if active {
                         SetWindowPos(
@@ -722,28 +790,6 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                             shown = true;
                         }
-
-                        let t_down = (GetAsyncKeyState(VK_T) as u16 & 0x8000) != 0;
-                        let f9_down = (GetAsyncKeyState(VK_F9) as u16 & 0x8000) != 0;
-                        let tab_down = (GetAsyncKeyState(VK_TAB) as u16 & 0x8000) != 0;
-
-                        if let Ok(mut st) = shared.lock() {
-                            st.game_hwnd = game as usize;
-                            st.tab_held = tab_down && !st.chat_open;
-
-                            if f9_down && !prev_f9 {
-                                st.visible = !st.visible;
-                            }
-                            if t_down && !prev_t && !st.chat_open && fg == game {
-                                st.chat_open = true;
-                                st.chat_input.clear();
-                                set_click_through(hwnd, false);
-                                SetForegroundWindow(hwnd);
-                            }
-                        }
-
-                        prev_t = t_down;
-                        prev_f9 = f9_down;
                     } else if shown {
                         ShowWindow(hwnd, SW_HIDE);
                         shown = false;
@@ -754,6 +800,9 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
             std::thread::sleep(Duration::from_millis(16));
         }
 
+        if !kb_hook.is_null() {
+            UnhookWindowsHookEx(kb_hook);
+        }
         DestroyWindow(hwnd);
     });
 }
