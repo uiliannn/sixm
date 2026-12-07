@@ -326,7 +326,7 @@ fn bootstrap_sixm() {
                 if let Ok(mut st) = overlay_state.lock() {
                     st.push_chat(
                         "SixM".into(),
-                        format!("Conectado (ID #{}). Aperte T para chat ou F8 para jogadores.", pid),
+                        format!("Conectado (ID #{}). Aperte Y para chat ou F3 para jogadores.", pid),
                     );
                 }
             }

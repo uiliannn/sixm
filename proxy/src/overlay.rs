@@ -52,16 +52,15 @@ const PM_REMOVE: u32 = 0x0001;
 const TRANSPARENT_BK: i32 = 1;
 const SRCCOPY: u32 = 0x00CC_0020;
 
-const VK_F8: i32 = 0x77;
+const VK_F3: i32 = 0x72;
+const VK_F4: i32 = 0x73;
 const VK_RETURN: i32 = 0x0D;
 const VK_ESCAPE: i32 = 0x1B;
 const VK_BACK: i32 = 0x08;
-const VK_T: i32 = 0x54;
-const VK_F10: i32 = 0x79;
+const VK_Y: i32 = 0x59;
 const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
 const VK_MENU: i32 = 0x12;
-const GWLP_HWNDPARENT: i32 = -8;
 
 const COLOR_KEY: u32 = 0x00FF_00FF; // Magenta colorkey (transparente)
 
@@ -142,7 +141,6 @@ extern "system" {
     fn SetLayeredWindowAttributes(hwnd: HWND, crKey: u32, bAlpha: u8, dwFlags: u32) -> BOOL;
     fn ShowWindow(hwnd: HWND, nCmdShow: i32) -> BOOL;
     fn SetWindowPos(hwnd: HWND, insertAfter: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> BOOL;
-    fn SetWindowLongPtrA(hwnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
     fn GetForegroundWindow() -> HWND;
     fn GetWindowThreadProcessId(hwnd: HWND, lpdwProcessId: *mut u32) -> u32;
     fn GetClassNameA(hwnd: HWND, lpClassName: *mut u8, nMaxCount: i32) -> i32;
@@ -443,7 +441,7 @@ unsafe fn paint_hud(hwnd: HWND, hdc: HDC, shared: &OverlayShared) {
             };
             (
                 format!(
-                    "SixM  |  ID #{}  |  {} ms  |  {:02}:{:02}  |  AC OK  |  {}   [T Chat | F8 Players | F10 HUD]",
+                    "SixM  |  ID #{}  |  {} ms  |  {:02}:{:02}  |  AC OK  |  {}   [Y Chat | F3 Players | F4 HUD]",
                     pid, rtt, wh, wm, sync_tag
                 ),
                 rgb(255, 64, 160),
@@ -575,19 +573,21 @@ unsafe fn poll_keyboard_input(hwnd: HWND, shared: &Arc<Mutex<OverlayShared>>, pr
     if let Ok(mut st) = shared.lock() {
         let mut dirty = false;
 
-        if edge(VK_F10, &curr, prev_keys) {
+        // F4: mostrar/ocultar HUD (zero conflito com F9/F10 do VTBR)
+        if edge(VK_F4, &curr, prev_keys) {
             st.visible = !st.visible;
             dirty = true;
         }
 
-        // F8: toggle (aperta uma vez abre, aperta de novo fecha — zero conflito com Tab/F6!)
-        if edge(VK_F8, &curr, prev_keys) && !st.chat_open {
+        // F3: toggle lista de jogadores (zero conflito com Tab/F6/F9/F10)
+        if edge(VK_F3, &curr, prev_keys) && !st.chat_open {
             st.tab_held = !st.tab_held;
             dirty = true;
         }
 
         if !st.chat_open {
-            if edge(VK_T, &curr, prev_keys) && !curr[VK_CONTROL as usize] && !curr[VK_MENU as usize] {
+            // Y: abrir chat SixM (zero conflito com T Telefone)
+            if edge(VK_Y, &curr, prev_keys) && !curr[VK_CONTROL as usize] && !curr[VK_MENU as usize] {
                 st.chat_open = true;
                 st.chat_input.clear();
                 dirty = true;
@@ -712,7 +712,7 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
         }
 
         let mut shown = false;
-        let mut bound_owner: HWND = std::ptr::null_mut();
+        let mut logged_bind = false;
         let mut prev_keys = [false; 256];
         let mut tick_n: u32 = 0;
 
@@ -725,12 +725,6 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
 
             let game = find_game_window(hwnd);
             if !game.is_null() {
-                if bound_owner != game {
-                    // Define a janela do jogo como owner da HUD: Windows DWM garante que
-                    // um popup owned SEMPRE renderiza acima da janela dona!
-                    SetWindowLongPtrA(hwnd, GWLP_HWNDPARENT, game as isize);
-                    bound_owner = game;
-                }
                 let mut gr = RECT::default();
                 if GetWindowRect(game, &mut gr) != 0 {
                     let gw = (gr.right - gr.left).max(320);
@@ -741,6 +735,18 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                         GetWindowThreadProcessId(fg, &mut fg_pid);
                     }
                     let active = fg == game || fg == hwnd || (fg_pid == GetCurrentProcessId() && !is_console_window(fg));
+
+                    if !logged_bind && active {
+                        logged_bind = true;
+                        if let Ok(exe) = std::env::current_exe() {
+                            if let Some(dir) = exe.parent() {
+                                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("sixm_runtime.log")) {
+                                    use std::io::Write;
+                                    let _ = writeln!(f, "[SixM-HUD] Overlay ativo sobre game=0x{:x} ({}x{} at {},{})", game as usize, gw, gh, gr.left, gr.top);
+                                }
+                            }
+                        }
+                    }
 
                     if let Ok(mut st) = shared.lock() {
                         st.game_hwnd = game as usize;
