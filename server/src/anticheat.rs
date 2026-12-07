@@ -60,17 +60,22 @@ pub struct PlayerAcState {
     pub has_motion: bool,
     pub last_motion: PlayerMotion,
     pub last_motion_at: Instant,
+    pub window_pos: [f32; 3],
+    pub window_at: Instant,
     pub last_strike_at: Option<Instant>,
 }
 
 impl PlayerAcState {
     pub fn new(proxy_sha256: String) -> Self {
+        let now = Instant::now();
         Self {
             proxy_sha256,
             violations: 0,
             has_motion: false,
             last_motion: PlayerMotion::default(),
-            last_motion_at: Instant::now(),
+            last_motion_at: now,
+            window_pos: [0.0; 3],
+            window_at: now,
             last_strike_at: None,
         }
     }
@@ -106,7 +111,7 @@ impl AntiCheatEngine {
     }
 
     pub fn ban_ip(&mut self, ip: IpAddr) {
-        if self.cfg.ban_seconds > 0 {
+        if self.cfg.ban_seconds > 0 && !ip.is_loopback() {
             self.bans
                 .insert(ip, Instant::now() + Duration::from_secs(self.cfg.ban_seconds));
         }
@@ -291,7 +296,7 @@ impl AntiCheatEngine {
             ));
         }
 
-        // 3. Teleporte e Speedhack (ignora transicao inicial a partir da origem 0,0,0 no spawn)
+        // 3. Teleporte instantaneo + Speedhack em janela de 1s (evita falso positivo por jitter de FPS/UDP)
         let now = Instant::now();
         let was_origin =
             st.last_motion.x == 0.0 && st.last_motion.y == 0.0 && st.last_motion.z == 0.0;
@@ -301,7 +306,6 @@ impl AntiCheatEngine {
             let dz = m.z - st.last_motion.z;
             let dist = (dx * dx + dy * dy + dz * dz).sqrt();
             let dt = now.duration_since(st.last_motion_at).as_secs_f32().max(0.05);
-            let speed = dist / dt;
 
             if dist > self.cfg.max_teleport_dist {
                 st.violations = st.violations.saturating_add(2);
@@ -314,25 +318,32 @@ impl AntiCheatEngine {
                 ));
             }
 
-            if speed > self.cfg.max_speed_mps {
-                // Evita cascata de 5 strikes a partir de um unico pico de frame/loading:
-                // conta no maximo 1 strike a cada 400ms e re-ancora a posicao se o jogador ficou
-                // estavel por >1s sem aceitar pacote.
-                let cooldown_ok = st
-                    .last_strike_at
-                    .map(|t| now.duration_since(t) >= Duration::from_millis(400))
-                    .unwrap_or(true);
-                if cooldown_ok {
+            let win_dt = now.duration_since(st.window_at).as_secs_f32();
+            if win_dt >= 1.0 {
+                let wdx = m.x - st.window_pos[0];
+                let wdy = m.y - st.window_pos[1];
+                let wdz = m.z - st.window_pos[2];
+                let win_speed = (wdx * wdx + wdy * wdy + wdz * wdz).sqrt() / win_dt;
+                st.window_pos = [m.x, m.y, m.z];
+                st.window_at = now;
+
+                if win_speed > self.cfg.max_speed_mps {
                     st.violations = st.violations.saturating_add(1);
                     st.last_strike_at = Some(now);
+                    let kick = st.violations >= self.cfg.max_violations;
+                    return Err((
+                        KICK_SPEED_TELEPORT,
+                        format!("Velocidade media acima do limite ({:.1} m/s)", win_speed),
+                        kick,
+                    ));
+                } else if st.violations > 0 {
+                    // Decaimento gradual de strikes quando o jogador volta ao comportamento normal
+                    st.violations -= 1;
                 }
-                let kick = st.violations >= self.cfg.max_violations;
-                return Err((
-                    KICK_SPEED_TELEPORT,
-                    format!("Velocidade acima do limite ({:.1} m/s)", speed),
-                    kick,
-                ));
             }
+        } else {
+            st.window_pos = [m.x, m.y, m.z];
+            st.window_at = now;
         }
 
         st.last_motion = *m;
