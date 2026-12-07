@@ -704,7 +704,7 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
             return;
         }
 
-        SetLayeredWindowAttributes(hwnd, COLOR_KEY, 235, LWA_COLORKEY | LWA_ALPHA);
+        SetLayeredWindowAttributes(hwnd, COLOR_KEY, 255, LWA_COLORKEY);
         SetTimer(hwnd, 1, 50, std::ptr::null());
 
         if let Ok(mut st) = shared.lock() {
@@ -756,13 +756,14 @@ pub fn spawn_overlay(shared: Arc<Mutex<OverlayShared>>, stop: &'static AtomicBoo
                     }
 
                     if active {
+                        // -2px evita que o Windows 11 DWM promova o DX12 Flip para MPO acima do overlay
                         SetWindowPos(
                             hwnd,
                             HWND_TOPMOST,
-                            gr.left,
-                            gr.top,
-                            gw,
-                            gh,
+                            gr.left + 1,
+                            gr.top + 1,
+                            (gw - 2).max(320),
+                            (gh - 2).max(240),
                             SWP_NOACTIVATE | SWP_SHOWWINDOW,
                         );
                         if !shown {
