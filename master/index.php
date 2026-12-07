@@ -226,8 +226,8 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     fork derivado da mesma base — sem bagunçar seu single-player.
                 </p>
                 <div class="hero__actions">
-                    <a href="downloads/SixM-Client-v0.2.0.zip" class="btn-neon">⬇ BAIXAR SIXM CLIENT v0.2.0</a>
-                    <a href="downloads/SixM-Server-v0.2.0.zip" class="btn-cyan">⚙ BAIXAR SERVIDOR DEDICADO</a>
+                    <a href="downloads/SixM-Client-v0.3.0.zip" class="btn-neon">⬇ BAIXAR SIXM CLIENT v0.3.0</a>
+                    <a href="downloads/SixM-Server-v0.3.0.zip" class="btn-cyan">⚙ BAIXAR SERVIDOR DEDICADO</a>
                 </div>
             </div>
 
@@ -261,33 +261,33 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
 
     <section class="section" id="downloads">
         <div class="container">
-            <h2 class="sec-title">Downloads Oficiais — v0.2.0</h2>
+            <h2 class="sec-title">Downloads Oficiais — v0.3.0</h2>
             <p class="sec-sub">Binários leves em Rust + WPF, com proxy <code>dxgi.dll</code> limpo (zero cheats), Anti-Cheat v1 autoritativo e HUD in-game (<code>T</code> Chat / <code>Tab</code> Jogadores / <code>F9</code> HUD).</p>
             <div class="grid-3">
                 <div class="card pink">
                     <div class="srv-top">
-                        <h3>SixM Client v0.2.0</h3>
-                        <span class="badge on">278 KB · Windows x64</span>
+                        <h3>SixM Client v0.3.0</h3>
+                        <span class="badge on">288 KB · Windows x64</span>
                     </div>
                     <p>Inclui <code>SixM.exe</code>, proxy limpo <code>runtime\dxgi.dll</code> com swap/restore automático (<code>.sp-bak</code>) e template <code>sixm-rvas.example.json</code>.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        SHA-256: 57d275ed8220c0bda8fcf25bdd45f23c2eba6acee47291637e5009f8f503b1a7
+                        SHA-256: 6c3f27b2925a795cbcbd3508da8d0268aaff4aa0db9f9f8d00181c7d1970cacc
                     </div>
                     <div style="margin-top:8px;">
-                        <a href="downloads/SixM-Client-v0.2.0.zip" class="btn-neon" style="padding:10px 20px;font-size:1rem;">⬇ Baixar SixM-Client-v0.2.0.zip</a>
+                        <a href="downloads/SixM-Client-v0.3.0.zip" class="btn-neon" style="padding:10px 20px;font-size:1rem;">⬇ Baixar SixM-Client-v0.3.0.zip</a>
                     </div>
                 </div>
                 <div class="card">
                     <div class="srv-top">
-                        <h3>SixM Server v0.2.0</h3>
-                        <span class="badge on">200 KB · UDP 20 Hz</span>
+                        <h3>SixM Server v0.3.0</h3>
+                        <span class="badge on">201 KB · UDP 20 Hz</span>
                     </div>
                     <p>Servidor dedicado em Rust (<code>sixm-server.exe</code>) com <code>server.cfg</code> pré-configurado com Anti-Cheat v1 e whitelist oficial do <code>dxgi.dll</code>.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        SHA-256: 8d9b995346d6d3060d45c2ef3cec076c6f9efcacac2c59ab561d9d97313f8929
+                        SHA-256: 0ac7fad2565bb3b32265a8ac53e983eab440056d63b3e43e965bb4745d6eddd4
                     </div>
                     <div style="margin-top:8px;">
-                        <a href="downloads/SixM-Server-v0.2.0.zip" class="btn-cyan" style="padding:9px 18px;font-size:1rem;">⬇ Baixar SixM-Server-v0.2.0.zip</a>
+                        <a href="downloads/SixM-Server-v0.3.0.zip" class="btn-cyan" style="padding:9px 18px;font-size:1rem;">⬇ Baixar SixM-Server-v0.3.0.zip</a>
                     </div>
                 </div>
                 <div class="card orange">
@@ -297,7 +297,7 @@ function h(string $v): string { return htmlspecialchars($v, ENT_QUOTES | ENT_HTM
                     </div>
                     <p>Verificação criptográfica de <code>dxgi.dll</code> no handshake, detecção de módulos suspeitos, anti-teleporte/speedhack, anti-godmode e rate-limit UDP.</p>
                     <div style="font-family:Consolas,monospace;font-size:.74rem;color:var(--dim);word-break:break-all;">
-                        dxgi.dll: f94b5ec8c57db23b79fc3b926935fae4993a47429277c7b3bbf766e92f3047af
+                        dxgi.dll: 8d8b8416174438ed27ec4fe706bb33daa82c450f4e88fccccddb2078d3c0a19f
                     </div>
                 </div>
             </div>

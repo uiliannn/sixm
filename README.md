@@ -7,8 +7,8 @@
 🌐 **Language:** **English** · [Português (Brasil)](README.pt-BR.md)
 
 [![Website](https://img.shields.io/badge/Portal-sixm.uilian.cloud-FF2E97?style=for-the-badge)](https://sixm.uilian.cloud/)
-[![Client v0.2.0](https://img.shields.io/badge/Client-v0.2.0%20(278%20KB)-22D3EE?style=for-the-badge)](https://sixm.uilian.cloud/downloads/SixM-Client-v0.2.0.zip)
-[![Server v0.2.0](https://img.shields.io/badge/Server-v0.2.0%20(200%20KB)-2BE67A?style=for-the-badge)](https://sixm.uilian.cloud/downloads/SixM-Server-v0.2.0.zip)
+[![Client v0.3.0](https://img.shields.io/badge/Client-v0.3.0%20(278%20KB)-22D3EE?style=for-the-badge)](https://sixm.uilian.cloud/downloads/SixM-Client-v0.3.0.zip)
+[![Server v0.3.0](https://img.shields.io/badge/Server-v0.3.0%20(200%20KB)-2BE67A?style=for-the-badge)](https://sixm.uilian.cloud/downloads/SixM-Server-v0.3.0.zip)
 [![Protocol](https://img.shields.io/badge/UDP%20Protocol-SXM1%20v2%20(20%20Hz)-FF8C1A?style=for-the-badge)](docs/ARCHITECTURE.md)
 
 </div>
@@ -25,7 +25,7 @@
 
 ---
 
-## Key Features (v0.2.0 — M1–M4)
+## Key Features (v0.3.0 — M1–M4)
 
 | Module | Highlights |
 |---|---|
@@ -36,20 +36,20 @@
 
 ---
 
-## Official Downloads (v0.2.0)
+## Official Downloads (v0.3.0)
 
 | Package | Link | Size | SHA-256 |
 |---|---|---|---|
-| **SixM Client v0.2.0** (`SixM.exe` + clean `dxgi.dll`) | [Download SixM-Client-v0.2.0.zip](https://sixm.uilian.cloud/downloads/SixM-Client-v0.2.0.zip) | 278 KB | `57d275ed8220c0bda8fcf25bdd45f23c2eba6acee47291637e5009f8f503b1a7` |
-| **SixM Dedicated Server v0.2.0** (`sixm-server.exe` + `server.cfg`) | [Download SixM-Server-v0.2.0.zip](https://sixm.uilian.cloud/downloads/SixM-Server-v0.2.0.zip) | 200 KB | `8d9b995346d6d3060d45c2ef3cec076c6f9efcacac2c59ab561d9d97313f8929` |
-| **Official Clean `dxgi.dll` v0.2.0** (for `allowed_proxy_sha256`) | Included in Client ZIP | 380 KB | `f94b5ec8c57db23b79fc3b926935fae4993a47429277c7b3bbf766e92f3047af` |
+| **SixM Client v0.3.0** (`SixM.exe` + clean `dxgi.dll`) | [Download SixM-Client-v0.3.0.zip](https://sixm.uilian.cloud/downloads/SixM-Client-v0.3.0.zip) | 288 KB | `6c3f27b2925a795cbcbd3508da8d0268aaff4aa0db9f9f8d00181c7d1970cacc` |
+| **SixM Dedicated Server v0.3.0** (`sixm-server.exe` + `server.cfg`) | [Download SixM-Server-v0.3.0.zip](https://sixm.uilian.cloud/downloads/SixM-Server-v0.3.0.zip) | 201 KB | `0ac7fad2565bb3b32265a8ac53e983eab440056d63b3e43e965bb4745d6eddd4` |
+| **Official Clean `dxgi.dll` v0.3.0** (for `allowed_proxy_sha256`) | Included in Client ZIP | 380 KB | `8d8b8416174438ed27ec4fe706bb33daa82c450f4e88fccccddb2078d3c0a19f` |
 
 ---
 
 ## Quick Start
 
 ### Players
-1. Download and extract **[SixM-Client-v0.2.0.zip](https://sixm.uilian.cloud/downloads/SixM-Client-v0.2.0.zip)**.
+1. Download and extract **[SixM-Client-v0.3.0.zip](https://sixm.uilian.cloud/downloads/SixM-Client-v0.3.0.zip)**.
 2. Run `SixM.exe`, open **Forks**, and point it to your fork folder (VTBR, CNF, larp, larp-amd, etc.).
 3. Pick a server from **Servidores** (or enter an IP in **Conexão Direta**) and click **Conectar**.
 4. In-game hotkeys:
@@ -58,7 +58,7 @@
    - **`F9`** — Toggle HUD overlay
 
 ### Server Owners
-1. Download and extract **[SixM-Server-v0.2.0.zip](https://sixm.uilian.cloud/downloads/SixM-Server-v0.2.0.zip)**.
+1. Download and extract **[SixM-Server-v0.3.0.zip](https://sixm.uilian.cloud/downloads/SixM-Server-v0.3.0.zip)**.
 2. Edit `server.cfg` (set `server_name`, `bind_addr`, and optionally `server_key` from `SixM.exe → Criar Servidor` to list on [sixm.uilian.cloud](https://sixm.uilian.cloud/)).
 3. Run `sixm-server.exe` and open UDP port `30120`.
 
