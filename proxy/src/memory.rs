@@ -167,8 +167,65 @@ unsafe fn write_u8_safe(addr: usize, val: u8) -> bool {
     true
 }
 
+const PREFERRED_TITLE_BASE: usize = 0x1_4000_0000;
+
+fn looks_like_title_base(base: usize, probe_rva: usize) -> bool {
+    if !is_readable(base, 2) {
+        return false;
+    }
+    let mz = unsafe { std::ptr::read_unaligned(base as *const [u8; 2]) };
+    if mz != *b"MZ" {
+        return false;
+    }
+    if probe_rva != 0 {
+        if let Some(addr) = base.checked_add(probe_rva) {
+            return is_readable(addr, 8);
+        }
+        return false;
+    }
+    true
+}
+
+fn detect_title_image_base(probe_rva: usize) -> usize {
+    // 1. O(1) fast probe no endereco padrao 0x140000000 (usado por VTBR, CNF, larp, larp-amd)
+    if looks_like_title_base(PREFERRED_TITLE_BASE, probe_rva) {
+        return PREFERRED_TITLE_BASE;
+    }
+    // 2. Fallback: imagem do modulo principal (executaveis nativos)
+    let main_mod = unsafe { GetModuleHandleA(std::ptr::null()) as usize };
+    if looks_like_title_base(main_mod, probe_rva) {
+        return main_mod;
+    }
+    // 3. Fallback VAD scan via VirtualQuery para forks que realocam o title image
+    let mut addr: usize = 0x0001_0000;
+    let max_addr: usize = 0x0000_7FFF_0000_0000;
+    let mut steps = 0usize;
+    while addr < max_addr && steps < 4096 {
+        steps += 1;
+        unsafe {
+            let mut mbi: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+            let ret = VirtualQuery(
+                addr as *const c_void,
+                &mut mbi,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            );
+            if ret == 0 || mbi.RegionSize == 0 {
+                break;
+            }
+            if mbi.State == MEM_COMMIT && (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0 {
+                let base = mbi.BaseAddress as usize;
+                if base != main_mod && looks_like_title_base(base, probe_rva) {
+                    return base;
+                }
+            }
+            addr = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+        }
+    }
+    0
+}
+
 pub struct GameBridge {
-    module_base: usize,
+    title_base: usize,
     pub profile: RvaProfile,
     pub loaded_from: Option<PathBuf>,
     last_pos: Option<[f32; 3]>,
@@ -177,15 +234,23 @@ pub struct GameBridge {
 
 impl GameBridge {
     pub fn new() -> Self {
-        let module_base = unsafe { GetModuleHandleA(std::ptr::null()) as usize };
         let (profile, loaded_from) = RvaProfile::discover_and_load();
+        let title_base = if profile.is_active() {
+            detect_title_image_base(profile.local_player_ped)
+        } else {
+            0
+        };
         Self {
-            module_base,
+            title_base,
             profile,
             loaded_from,
             last_pos: None,
             last_sample: Instant::now(),
         }
+    }
+
+    pub fn title_base(&self) -> usize {
+        self.title_base
     }
 
     pub fn profile_path(&self) -> Option<&Path> {
@@ -194,12 +259,18 @@ impl GameBridge {
 
     /// Le a posicao, heading, velocidade estimada e vida do jogador local.
     pub fn read_local_motion(&mut self) -> Option<PlayerMotion> {
-        if self.module_base == 0 || !self.profile.is_active() {
+        if !self.profile.is_active() {
             return None;
+        }
+        if self.title_base == 0 {
+            self.title_base = detect_title_image_base(self.profile.local_player_ped);
+            if self.title_base == 0 {
+                return None;
+            }
         }
 
         unsafe {
-            let ped_ptr_addr = self.module_base.checked_add(self.profile.local_player_ped)?;
+            let ped_ptr_addr = self.title_base.checked_add(self.profile.local_player_ped)?;
             let ped_ptr = read_val::<usize>(ped_ptr_addr)?;
             if ped_ptr < 0x10000 {
                 return None;
@@ -263,11 +334,11 @@ impl GameBridge {
 
     /// Aplica relogio autoritativo do servidor (se RVAs de clock estiverem configurados).
     pub fn apply_world_clock(&self, hour: u8, minute: u8) {
-        if self.module_base == 0 || self.profile.clock_datetime == 0 {
+        if self.title_base == 0 || self.profile.clock_datetime == 0 {
             return;
         }
         unsafe {
-            if let Some(base) = self.module_base.checked_add(self.profile.clock_datetime) {
+            if let Some(base) = self.title_base.checked_add(self.profile.clock_datetime) {
                 if self.profile.clock_hour != 0 {
                     if let Some(a) = base.checked_add(self.profile.clock_hour) {
                         let _ = write_u8_safe(a, hour % 24);

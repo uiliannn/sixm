@@ -192,6 +192,13 @@ namespace SixM
                 string staged = targetDll + ".new";
                 File.Copy(cleanDll, staged, overwrite: true);
                 File.Move(staged, targetDll, overwrite: true);
+
+                string rvaSrc = Path.Combine(Path.GetDirectoryName(cleanDll) ?? "", "sixm-rvas.json");
+                if (File.Exists(rvaSrc))
+                {
+                    File.Copy(rvaSrc, Path.Combine(host.BinDir, "sixm-rvas.json"), overwrite: true);
+                }
+
                 File.WriteAllText(marker, ComputeSha256(targetDll));
                 return (true, "");
             }
@@ -212,11 +219,13 @@ namespace SixM
             string targetDll = Path.Combine(binDir, "dxgi.dll");
             string spBak = targetDll + ".sp-bak";
             string sessionPath = Path.Combine(binDir, "sixm-session.json");
+            string rvaPath = Path.Combine(binDir, "sixm-rvas.json");
 
             try
             {
                 if (File.Exists(targetDll)) File.Delete(targetDll);
                 if (File.Exists(sessionPath)) File.Delete(sessionPath);
+                if (File.Exists(rvaPath)) File.Delete(rvaPath);
                 if (File.Exists(spBak)) File.Move(spBak, targetDll, overwrite: true);
                 File.Delete(marker);
             }
