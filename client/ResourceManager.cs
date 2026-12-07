@@ -148,8 +148,79 @@ namespace SixM
             };
 
             File.WriteAllText(sessionPath, JsonSerializer.Serialize(sessionObj, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
-            status?.Report("Sessao SixM pronta!");
+
+            // Stageia o dxgi.dll limpo do SixM (zero cheats) preservando qualquer dxgi.dll single-player em .sp-bak
+            var (proxyOk, proxyMsg) = StageCleanProxy(host);
+            if (!proxyOk)
+                return (false, proxyMsg, "");
+
+            status?.Report("Sessao SixM pronta (proxy limpo ativo)!");
             return (true, "Pronto para iniciar.", sessionPath);
+        }
+
+        public static string FindCleanProxyDll()
+        {
+            string exeDir = Path.GetDirectoryName(Environment.ProcessPath ?? "") ?? AppContext.BaseDirectory;
+            string[] candidates =
+            {
+                Path.Combine(exeDir, "dxgi.dll"),
+                Path.Combine(exeDir, "runtime", "dxgi.dll"),
+                Path.GetFullPath(Path.Combine(exeDir, "..", "..", "target", "release", "dxgi.dll")),
+                @"G:\VTBR\sixm\target\release\dxgi.dll"
+            };
+            return candidates.FirstOrDefault(File.Exists);
+        }
+
+        public static (bool Ok, string Message) StageCleanProxy(HostInstallation host)
+        {
+            string cleanDll = FindCleanProxyDll();
+            if (string.IsNullOrWhiteSpace(cleanDll))
+                return (false, "dxgi.dll limpo do SixM nao encontrado ao lado do SixM.exe.");
+
+            string targetDll = Path.Combine(host.BinDir, "dxgi.dll");
+            string spBak = targetDll + ".sp-bak";
+            string marker = Path.Combine(host.BinDir, ".sixm_proxy_active");
+
+            try
+            {
+                // Se ja existir um dxgi.dll single-player (ex.: mod menu) e ainda nao estiver em sessao SixM, salva em .sp-bak
+                if (File.Exists(targetDll) && !File.Exists(marker) && !File.Exists(spBak))
+                {
+                    File.Move(targetDll, spBak, overwrite: true);
+                }
+
+                string staged = targetDll + ".new";
+                File.Copy(cleanDll, staged, overwrite: true);
+                File.Move(staged, targetDll, overwrite: true);
+                File.WriteAllText(marker, ComputeSha256(targetDll));
+                return (true, "");
+            }
+            catch (Exception ex)
+            {
+                return (false, "Erro ao preparar dxgi.dll limpo do SixM: " + ex.Message);
+            }
+        }
+
+        public static void RestoreAfterSession(HostInstallation host)
+        {
+            if (host == null || HostAdapter.IsHostRunning(host)) return;
+
+            string binDir = host.BinDir;
+            string marker = Path.Combine(binDir, ".sixm_proxy_active");
+            if (!File.Exists(marker)) return;
+
+            string targetDll = Path.Combine(binDir, "dxgi.dll");
+            string spBak = targetDll + ".sp-bak";
+            string sessionPath = Path.Combine(binDir, "sixm-session.json");
+
+            try
+            {
+                if (File.Exists(targetDll)) File.Delete(targetDll);
+                if (File.Exists(sessionPath)) File.Delete(sessionPath);
+                if (File.Exists(spBak)) File.Move(spBak, targetDll, overwrite: true);
+                File.Delete(marker);
+            }
+            catch { }
         }
     }
 }

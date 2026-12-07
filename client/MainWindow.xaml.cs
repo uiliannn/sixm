@@ -49,6 +49,7 @@ namespace SixM
             LoadState();
             LoadAuth();
             AutoDiscoverKnownForksIfEmpty();
+            foreach (var h in state.Hosts) ResourceManager.RestoreAfterSession(h);
             TxtGameDir.Text = state.GameDir;
             RenderHosts();
             UpdateActiveHostFooter();
@@ -460,11 +461,22 @@ namespace SixM
             try
             {
                 var psi = HostAdapter.BuildLaunchInfo(host, state.GameDir, sessionPath);
-                Process.Start(psi);
-                TxtStatusBar.Text = $"Iniciado via {host.DisplayName} → {server.Name}";
+                var proc = Process.Start(psi);
+                TxtStatusBar.Text = $"Iniciado via {host.DisplayName} (proxy limpo SixM) → {server.Name}";
+                if (proc != null)
+                {
+                    var capturedHost = host;
+                    _ = Task.Run(async () =>
+                    {
+                        try { await proc.WaitForExitAsync(); } catch { }
+                        ResourceManager.RestoreAfterSession(capturedHost);
+                        Dispatcher.Invoke(() => TxtStatusBar.Text = "Sessão SixM encerrada — single-player restaurado.");
+                    });
+                }
             }
             catch (Exception ex)
             {
+                ResourceManager.RestoreAfterSession(host);
                 MessageBox.Show("Erro ao iniciar fork: " + ex.Message, "SixM", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }

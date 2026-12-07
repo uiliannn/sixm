@@ -1,0 +1,13 @@
+[package]
+name = "sixm-proxy"
+version = "0.1.0"
+edition = "2021"
+description = "SixM Clean Multiplayer DXGI Proxy DLL (Zero Cheats)"
+
+[lib]
+name = "dxgi"
+crate-type = ["cdylib"]
+
+[dependencies]
+sixm-client = { path = "../runtime" }
+sixm-protocol = { path = "../protocol" }
