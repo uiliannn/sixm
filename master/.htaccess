@@ -1,0 +1,18 @@
+# SixM Master Server - Seguranca Apache/cPanel
+
+<FilesMatch "^(config\.php|config\.example\.php|\.env|schema\.sql)$">
+    Require all denied
+</FilesMatch>
+
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} ^(.*)
+RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
+RewriteRule ^lib/ - [F,L]
+
+Options -Indexes
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
